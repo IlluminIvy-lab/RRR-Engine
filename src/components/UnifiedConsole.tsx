@@ -382,7 +382,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <div className="flex flex-wrap items-center gap-2 pb-1">
           {ROLE_PRESETS.map((preset, idx) => (
             <button
               key={idx}
