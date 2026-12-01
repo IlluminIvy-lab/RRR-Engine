@@ -1,5 +1,5 @@
 import { TranslationResult, FullApplicationPackage, ResumeLine } from '../types';
-import { makeLine } from './provenance';
+import { makeLine, sanitizeCoverLetterText } from './provenance';
 
 /**
  * Client-Side Offline Capability Engine
@@ -503,7 +503,7 @@ export function generateFullPackageOffline(
     ? `Operations professional targeting ${cleanTitle} roles in the ${loc} corridor. Capability Translator assessment highlights ${translation!.commercialTitle} strengths, including ${translation!.competencies.hardSkills.slice(0, 2).join(" and ")}. Focused on procedure-driven execution, workflow coordination, and safety-conscious operations. Complete the review checklist to verify every line before sending.`
     : `Candidate targeting ${cleanTitle} roles in the ${loc} corridor. Run the Capability Translator (Mode 1) on your experience, then work through the review checklist — every line on this resume must be confirmed by you before it goes to an employer.`;
 
-  return {
+  const pkg: FullApplicationPackage = {
     id: `pkg-offline-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
     targetJobTitle: cleanTitle,
     industryOrSector: validIndustry,
@@ -555,4 +555,6 @@ export function generateFullPackageOffline(
       signOff: "Respectfully,",
     }
   };
+
+  return sanitizeCoverLetterText(pkg);
 }

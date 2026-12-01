@@ -21,9 +21,13 @@ import {
   MISSING_PLACEHOLDER_EMAIL,
   displayOrPlaceholder,
   needsReview,
+  sanitizeCoverLetterText,
 } from './provenance';
 
-export async function generateFullPackageDocx(pkg: FullApplicationPackage): Promise<void> {
+export async function generateFullPackageDocx(rawPkg: FullApplicationPackage): Promise<void> {
+  // Artifact guard (fix 2026-11-30): exactly one salutation / signature in
+  // the exported letter, whatever the stored paragraph text contains.
+  const pkg = sanitizeCoverLetterText(rawPkg);
   const candidate = pkg.candidate;
   const resume = pkg.resume;
   const coverLetter = pkg.coverLetter;

@@ -8,9 +8,13 @@ import {
   MISSING_PLACEHOLDER_EMAIL,
   displayOrPlaceholder,
   needsReview,
+  sanitizeCoverLetterText,
 } from './provenance';
 
-export function generateFullPackagePdf(pkg: FullApplicationPackage): void {
+export function generateFullPackagePdf(rawPkg: FullApplicationPackage): void {
+  // Artifact guard (fix 2026-11-30): exactly one salutation / signature in
+  // the exported letter, whatever the stored paragraph text contains.
+  const pkg = sanitizeCoverLetterText(rawPkg);
   const doc = new jsPDF({
     unit: 'pt',
     format: 'letter',

@@ -98,6 +98,10 @@ export interface ResumeRole {
 export interface FullResumeData {
   targetTitle: string;
   summary: string;
+  /** Provenance for the summary — a derived text, so it sits in the same
+   *  review regime as every resume line (fix 2026-11-30). Absent on older
+   *  packages; normalization defaults it to 'ai_inferred' when text exists. */
+  summaryProvenance?: LineProvenance;
   competenciesGrid: string[][]; // 2x3 grid (6 competencies)
   professionalExperience: ResumeRole[];
   certificationsAndTraining: ResumeLine[];
@@ -113,6 +117,9 @@ export interface FullCoverLetterData {
   bodyParagraph: string;
   closingParagraph: string;
   signOff: string;
+  /** Provenance for the three paragraphs as one derived text — reviewed and
+   *  confirmed together at the checkpoint (fix 2026-11-30). */
+  paragraphsProvenance?: LineProvenance;
 }
 
 export interface FullApplicationPackage {

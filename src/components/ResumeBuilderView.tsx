@@ -37,6 +37,12 @@ import {
   confirmLine,
   removeLine,
   addLine,
+  sanitizeCoverLetterText,
+  propagateClaimRemoval,
+  setSummaryText,
+  confirmSummary,
+  setCoverParagraphText,
+  confirmCoverLetter,
 } from '../utils/provenance';
 import { ModeDescriptionBanner } from './common/ModeDescriptionBanner';
 
@@ -108,7 +114,10 @@ export const ResumeBuilderView: React.FC<ResumeBuilderViewProps> = ({
   // Sync edited package when currentPackage changes
   useEffect(() => {
     if (currentPackage) {
-      setEditedPackage(currentPackage);
+      // Cover-letter artifact guard (fix 2026-11-30): strip any salutation
+      // or signature embedded in the generated paragraph text, so the
+      // rendered letter carries exactly one of each on every surface.
+      setEditedPackage(sanitizeCoverLetterText(currentPackage));
       setExportAcknowledged(false);
       setExportGate(null);
     }
@@ -169,6 +178,10 @@ export const ResumeBuilderView: React.FC<ResumeBuilderViewProps> = ({
 
   const generateResumeMarkdown = (pkg: FullApplicationPackage) => {
     const { candidate, resume } = pkg;
+    // Formatting pass (fix 2026-11-30): the competencies table always
+    // renders exactly 3 columns per row, padding short rows, so copied
+    // output is consistent regardless of what the generator returned.
+    const compRow = (row?: string[]) => `| ${[0, 1, 2].map((i) => (row && row[i]) || '').join(' | ')} |`;
     const phone = displayOrPlaceholder(candidate.phone, MISSING_PLACEHOLDER_PHONE);
     const email = displayOrPlaceholder(candidate.email, MISSING_PLACEHOLDER_EMAIL);
     return `# ${candidate.fullName.toUpperCase()}
@@ -183,8 +196,8 @@ ${resume.summary}
 ## CORE COMPETENCIES
 | Technical & Operational | Compliance & Leadership | Specialized Systems |
 |---|---|---|
-| ${resume.competenciesGrid[0]?.join(' | ') || ''} |
-| ${resume.competenciesGrid[1]?.join(' | ') || ''} |
+${compRow(resume.competenciesGrid[0])}
+${compRow(resume.competenciesGrid[1])}
 
 ## PROFESSIONAL EXPERIENCE
 ${resume.professionalExperience
@@ -250,7 +263,7 @@ ${candidate.fullName}
             </button>
           )}
           <button
-            onClick={() => editedPackage && applyChange(removeLine(editedPackage, section, roleIndex, lineIndex))}
+            onClick={() => editedPackage && applyChange(propagateClaimRemoval(removeLine(editedPackage, section, roleIndex, lineIndex), line.text))}
             className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-600/15 hover:bg-red-600/25 text-red-300 border border-red-500/40 text-[10px] font-bold"
             title="Remove this line"
           >
@@ -263,6 +276,19 @@ ${candidate.fullName}
         value={line.text}
         rows={2}
         onChange={(e) => editedPackage && applyChange(updateLineText(editedPackage, section, roleIndex, lineIndex, e.target.value))}
+        onFocus={(e) => {
+          e.target.dataset.original = line.text;
+        }}
+        onBlur={(e) => {
+          // Verification propagation (fix 2026-11-30): when a line's text
+          // changes, any restatement of the ORIGINAL text in the summary or
+          // cover letter is purged — a corrected claim cannot survive in a
+          // derived text.
+          const original = e.target.dataset.original;
+          if (editedPackage && original && original.trim() && original !== line.text) {
+            applyChange(propagateClaimRemoval(editedPackage, original));
+          }
+        }}
         className="w-full bg-stone-900 border border-stone-700 rounded px-2 py-1.5 text-[11px] text-stone-100 focus:outline-none focus:ring-1 focus:ring-amber-500"
       />
       {needsReview(line) && (
@@ -338,6 +364,67 @@ ${candidate.fullName}
                 onChange={(e) => applyChange(setCoverField(pkg, 'targetCompanyOrHospital', e.target.value))}
                 className="w-full bg-stone-950 border border-stone-700 rounded px-3 py-2 text-xs text-stone-100 focus:outline-none focus:ring-1 focus:ring-amber-500"
               />
+            </div>
+
+            {/* Professional summary — a derived text, reviewed under the
+                same regime as every line (fix 2026-11-30). */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-2 text-[11px] font-bold text-stone-300">
+                  Professional summary <ProvBadge provenance={pkg.resume.summaryProvenance ?? (pkg.resume.summary.trim() ? 'ai_inferred' : 'user_provided')} />
+                </p>
+                {pkg.resume.summaryProvenance !== 'user_provided' && pkg.resume.summary.trim() && (
+                  <button
+                    onClick={() => applyChange(confirmSummary(pkg))}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold"
+                    title="This summary is accurate — mark as verified"
+                  >
+                    <CheckCircle2 className="w-3 h-3" />
+                    Confirm
+                  </button>
+                )}
+              </div>
+              <textarea
+                value={pkg.resume.summary}
+                rows={3}
+                onChange={(e) => applyChange(setSummaryText(pkg, e.target.value))}
+                className="w-full bg-stone-950 border border-stone-700 rounded px-3 py-2 text-xs text-stone-100 focus:outline-none focus:ring-1 focus:ring-amber-500"
+              />
+              <p className="text-[10px] text-stone-500">
+                The summary may only restate lines verified here. Correcting or removing a bullet, certification, or
+                education line also removes its restatement from this summary and from the cover letter.
+              </p>
+            </div>
+
+            {/* Cover letter paragraphs — derived texts, same rule. */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-2 text-[11px] font-bold text-stone-300">
+                  Cover letter <ProvBadge provenance={pkg.coverLetter.paragraphsProvenance ?? 'ai_inferred'} />
+                </p>
+                {pkg.coverLetter.paragraphsProvenance !== 'user_provided' && (
+                  <button
+                    onClick={() => applyChange(confirmCoverLetter(pkg))}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold"
+                    title="This cover letter is accurate — mark as verified"
+                  >
+                    <CheckCircle2 className="w-3 h-3" />
+                    Confirm
+                  </button>
+                )}
+              </div>
+              {(['openingParagraph', 'bodyParagraph', 'closingParagraph'] as const).map((field) => (
+                <textarea
+                  key={field}
+                  value={pkg.coverLetter[field]}
+                  rows={3}
+                  onChange={(e) => applyChange(setCoverParagraphText(pkg, field, e.target.value))}
+                  className="w-full bg-stone-950 border border-stone-700 rounded px-3 py-2 text-xs text-stone-100 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+              ))}
+              <p className="text-[10px] text-stone-500">
+                The salutation ("Dear …") and your signature are added by the letter template — do not type them here.
+              </p>
             </div>
 
             {/* Roles */}

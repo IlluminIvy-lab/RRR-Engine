@@ -174,6 +174,8 @@ ANTI-FABRICATION RULES — violating any of these is a critical failure:
 7. Education: list ONLY credentials the user has mentioned. Do not present grant pathways or programs as earned credentials.
 8. Cover letter: every accomplishment claim must trace to the provided context. No invented numbers, employers, or results.
 9. Phone / email: if not provided above, return "" with provenance "missing" — never generate a phone number or email address.
+10. SUMMARY & COVER LETTER DISCIPLINE: The professional summary and all three cover letter paragraphs may ONLY restate claims that appear in the Prior Capabilities Context or in the resume bullets you generate. Never introduce an accomplishment, quality, or result in the summary or cover letter that is not in the bullets — no claims about safety records, punctuality, reliability, attendance, or workplace performance unless the context states them.
+11. COVER LETTER FORMAT: Do NOT put a salutation (e.g. "Dear Hiring Manager,") inside any paragraph — the letter template adds it. Do NOT put a signature or the candidate's name at the end of the closing paragraph. The signOff field is the closing phrase ONLY (e.g. "Respectfully,").
 
 Generate a complete ATS-ready Application Package:
 1. PROFESSIONAL RESUME:

@@ -69,6 +69,10 @@ export function normalizeRole(raw: any): ResumeRole {
 
 /** Upgrade a package saved under the old (pre-provenance) shape. Safe to run on new packages too. */
 export function normalizePackage(raw: any): FullApplicationPackage {
+  return sanitizeCoverLetterText(normalizePackageShape(raw));
+}
+
+function normalizePackageShape(raw: any): FullApplicationPackage {
   const p = raw && typeof raw === 'object' ? raw : {};
   const c = p.candidate && typeof p.candidate === 'object' ? p.candidate : {};
   const r = p.resume && typeof p.resume === 'object' ? p.resume : {};
@@ -89,6 +93,7 @@ export function normalizePackage(raw: any): FullApplicationPackage {
     resume: {
       targetTitle: typeof r.targetTitle === 'string' ? r.targetTitle : '',
       summary: typeof r.summary === 'string' ? r.summary : '',
+      summaryProvenance: r.summary ? prov(r.summaryProvenance) : 'missing',
       competenciesGrid: Array.isArray(r.competenciesGrid) ? r.competenciesGrid : [],
       professionalExperience: Array.isArray(r.professionalExperience)
         ? r.professionalExperience.map(normalizeRole)
@@ -109,6 +114,10 @@ export function normalizePackage(raw: any): FullApplicationPackage {
       bodyParagraph: typeof cl.bodyParagraph === 'string' ? cl.bodyParagraph : '',
       closingParagraph: typeof cl.closingParagraph === 'string' ? cl.closingParagraph : '',
       signOff: typeof cl.signOff === 'string' ? cl.signOff : '',
+      paragraphsProvenance:
+        cl.openingParagraph || cl.bodyParagraph || cl.closingParagraph
+          ? prov(cl.paragraphsProvenance)
+          : 'missing',
     },
     createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
   };
@@ -128,6 +137,9 @@ export interface ReviewFlag {
   lineIndex?: number;
   field?: 'organization' | 'dateRange' | 'phone' | 'email';
   lineSection?: 'bullets' | 'certifications' | 'education';
+  /** Derived-text targets (summary / cover letter paragraphs) — reviewed as
+   *  whole texts rather than lines (fix 2026-11-30). */
+  textTarget?: 'summary' | 'coverOpening' | 'coverBody' | 'coverClosing';
   currentText: string;
 }
 
@@ -140,6 +152,29 @@ export function getReviewFlags(pkg: FullApplicationPackage): ReviewFlag[] {
   }
   if (!pkg.candidate.email.trim()) {
     flags.push({ id: 'email', kind: 'missing', section: 'Contact', label: 'Email address', field: 'email', currentText: '' });
+  }
+
+  // Derived texts are review items too (fix 2026-11-30): the summary and
+  // cover letter restate the resume's claims, so until the participant
+  // confirms or edits them they hold the export gate like any AI draft.
+  if (pkg.resume.summary.trim() && pkg.resume.summaryProvenance !== 'user_provided') {
+    flags.push({
+      id: 'summary', kind: 'inferred', section: 'Summary',
+      label: 'Professional summary', textTarget: 'summary', currentText: pkg.resume.summary,
+    });
+  }
+  if (pkg.coverLetter.paragraphsProvenance !== 'user_provided') {
+    (
+      [
+        ['coverOpening', 'Cover letter — opening paragraph', pkg.coverLetter.openingParagraph],
+        ['coverBody', 'Cover letter — body paragraph', pkg.coverLetter.bodyParagraph],
+        ['coverClosing', 'Cover letter — closing paragraph', pkg.coverLetter.closingParagraph],
+      ] as const
+    ).forEach(([target, label, text]) => {
+      if (text.trim()) {
+        flags.push({ id: target, kind: 'inferred', section: 'Cover Letter', label, textTarget: target, currentText: text });
+      }
+    });
   }
 
   pkg.resume.professionalExperience.forEach((role, roleIndex) => {
@@ -304,6 +339,173 @@ export function addLine(
   if (!line.text) return next;
   if (section === 'certifications') next.resume.certificationsAndTraining.push(line);
   else next.resume.educationAndHopeGrants.push(line);
+  return next;
+}
+
+export function setSummaryText(pkg: FullApplicationPackage, value: string): FullApplicationPackage {
+  const next = clone(pkg);
+  next.resume.summary = value;
+  if (value.trim()) next.resume.summaryProvenance = 'user_provided';
+  return next;
+}
+
+export function confirmSummary(pkg: FullApplicationPackage): FullApplicationPackage {
+  const next = clone(pkg);
+  if (next.resume.summary.trim()) next.resume.summaryProvenance = 'user_provided';
+  return next;
+}
+
+export function setCoverParagraphText(
+  pkg: FullApplicationPackage,
+  field: 'openingParagraph' | 'bodyParagraph' | 'closingParagraph',
+  value: string
+): FullApplicationPackage {
+  const next = clone(pkg);
+  next.coverLetter[field] = value;
+  if (value.trim()) next.coverLetter.paragraphsProvenance = 'user_provided';
+  return next;
+}
+
+export function confirmCoverLetter(pkg: FullApplicationPackage): FullApplicationPackage {
+  const next = clone(pkg);
+  next.coverLetter.paragraphsProvenance = 'user_provided';
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Cover letter artifact cleanup (fix 2026-11-30): every renderer (view,
+// Markdown, PDF, DOCX) adds its own "Dear …," salutation and its own
+// sign-off + name. When the generated paragraph text ALSO carries a
+// salutation or a signature block, the letter ships with duplicates.
+// Strip them at ingestion and again at export so exactly one of each
+// survives.
+// ---------------------------------------------------------------------------
+
+const SALUTATION_PREFIX = /^dear\s+[^,\n]{1,80},\s*/i;
+const SIGN_OFF_LINE =
+  /^(sincerely|respectfully|best regards|kind regards|warm regards|regards|thank you|thanks|with gratitude)[,]?\s*$/i;
+
+export function stripEmbeddedSalutation(paragraph: string): string {
+  let text = (paragraph || '').trim();
+  if (/^dear\s+[^,\n]{1,80},?$/.test(text)) return '';
+  // Salutation on its own line at the top of the paragraph.
+  text = text.replace(/^dear\s+[^\n]{1,80},?\s*\n+/, '');
+  // Salutation inline at the start: "Dear Hiring Manager, I am writing…"
+  if (text.length > 90 && SALUTATION_PREFIX.test(text)) {
+    text = text.replace(SALUTATION_PREFIX, '');
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  return text.trim();
+}
+
+export function stripEmbeddedSignature(paragraph: string, candidateName: string): string {
+  const name = (candidateName || '').trim();
+  const lines = (paragraph || '').split('\n');
+  const dropTrailingBlanks = () => {
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+  };
+  dropTrailingBlanks();
+  if (name && lines.length > 0 && lines[lines.length - 1].trim().toLowerCase() === name.toLowerCase()) {
+    lines.pop();
+    dropTrailingBlanks();
+  }
+  if (lines.length > 0 && SIGN_OFF_LINE.test(lines[lines.length - 1].trim())) {
+    lines.pop();
+    dropTrailingBlanks();
+    if (name && lines.length > 0 && lines[lines.length - 1].trim().toLowerCase() === name.toLowerCase()) {
+      lines.pop();
+      dropTrailingBlanks();
+    }
+  }
+  let text = lines.join('\n').trim();
+  // Single-line tail: "…consideration. Sincerely, Jane Doe"
+  if (name) {
+    const nameEsc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text
+      .replace(new RegExp(`\\s*(sincerely|respectfully|best regards|kind regards|warm regards|regards)[,]?\\s+${nameEsc}\\s*$`, 'i'), '')
+      .trim();
+  }
+  return text;
+}
+
+export function normalizeSignOff(signOff: string, candidateName: string): string {
+  const firstLine =
+    (signOff || '')
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) || 'Respectfully,';
+  // A sign-off is a closing phrase only — never the candidate's name (the
+  // renderer prints the name beneath it).
+  if (candidateName && firstLine.toLowerCase() === candidateName.trim().toLowerCase()) {
+    return 'Respectfully,';
+  }
+  return firstLine.endsWith(',') ? firstLine : `${firstLine},`;
+}
+
+/** Copy of the package whose cover letter renders exactly one salutation
+ *  and one signature. Idempotent — safe to apply at every boundary. */
+export function sanitizeCoverLetterText(pkg: FullApplicationPackage): FullApplicationPackage {
+  const next = clone(pkg);
+  const cl = next.coverLetter;
+  const name = next.candidate.fullName || '';
+  cl.openingParagraph = stripEmbeddedSalutation(cl.openingParagraph || '');
+  cl.bodyParagraph = stripEmbeddedSalutation(cl.bodyParagraph || '');
+  cl.closingParagraph = stripEmbeddedSignature(stripEmbeddedSalutation(cl.closingParagraph || ''), name);
+  cl.signOff = normalizeSignOff(cl.signOff || '', name);
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Verification propagation (fix 2026-11-30): when the participant corrects
+// or removes a resume line at the checkpoint, the same claim must not
+// survive in the derived texts — the professional summary and the cover
+// letter. Deterministic sentence-level purge: a sentence in a derived text
+// that restates the corrected/removed claim (containment either way, or
+// >=80% word overlap, on normalized text) is dropped. Thresholds are
+// conservative so generic sentences are not collateral damage.
+// ---------------------------------------------------------------------------
+
+function normalizeForMatch(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sentenceRestatesClaim(sentence: string, claim: string): boolean {
+  const s = normalizeForMatch(sentence);
+  const c = normalizeForMatch(claim);
+  if (c.length < 12 || s.length === 0) return false;
+  if (s.includes(c) || c.includes(s)) return true;
+  const claimWords = new Set(c.split(' ').filter((w) => w.length > 2));
+  if (claimWords.size < 4) return false;
+  const sentenceWords = new Set(s.split(' '));
+  let hits = 0;
+  claimWords.forEach((w) => {
+    if (sentenceWords.has(w)) hits += 1;
+  });
+  return hits / claimWords.size >= 0.8;
+}
+
+function purgeClaimFromParagraph(paragraph: string, claim: string): string {
+  if (!paragraph || !claim.trim()) return paragraph;
+  const sentences = paragraph.match(/[^.!?]+[.!?]+["']?|[^.!?]+$/g) || [paragraph];
+  const kept = sentences.map((s) => s.trim()).filter((s) => s && !sentenceRestatesClaim(s, claim));
+  return kept.join(' ');
+}
+
+/** Remove every derived-text restatement of a corrected/removed claim. */
+export function propagateClaimRemoval(
+  pkg: FullApplicationPackage,
+  claimText: string
+): FullApplicationPackage {
+  if (!claimText || !claimText.trim()) return pkg;
+  const next = clone(pkg);
+  next.resume.summary = purgeClaimFromParagraph(next.resume.summary, claimText);
+  next.coverLetter.openingParagraph = purgeClaimFromParagraph(next.coverLetter.openingParagraph, claimText);
+  next.coverLetter.bodyParagraph = purgeClaimFromParagraph(next.coverLetter.bodyParagraph, claimText);
+  next.coverLetter.closingParagraph = purgeClaimFromParagraph(next.coverLetter.closingParagraph, claimText);
   return next;
 }
 
