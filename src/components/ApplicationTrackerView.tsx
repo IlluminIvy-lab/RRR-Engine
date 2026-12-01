@@ -18,7 +18,7 @@ import {
   Filter,
   CheckCircle2
 } from 'lucide-react';
-import { TrackerItem, TrackerStage } from '../types';
+import { TrackerItem, TrackerStage, SubmissionState } from '../types';
 import { ModeDescriptionBanner } from './common/ModeDescriptionBanner';
 
 interface ApplicationTrackerViewProps {
@@ -35,6 +35,27 @@ const STAGES: TrackerStage[] = [
   'STAGE 3: INTERVIEW & ADVOCACY',
   'STAGE 4: ONBOARDING & MILESTONES',
 ];
+
+// Submission truth (fix 2026-11-30): the submission statement for an item
+// is DERIVED from its submissionState at render/export time — never stored
+// as free text — so stage or state changes update every statement
+// everywhere. Legacy items without the field read as preparation: the
+// tracker never claims a submission without an explicit submission event.
+export const getSubmissionState = (item: TrackerItem): SubmissionState =>
+  item.submissionState ?? 'preparation';
+
+export const submissionStatement = (item: TrackerItem): string => {
+  const state = getSubmissionState(item);
+  if (state === 'submitted') {
+    return item.submittedAt
+      ? `Application submitted on ${new Date(item.submittedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} — awaiting employer response.`
+      : 'Application submitted — awaiting employer response.';
+  }
+  if (state === 'employer_response') {
+    return 'Employer has responded — log the latest in the notes and set the next action.';
+  }
+  return 'Not yet submitted — package in preparation.';
+};
 
 const PRESET_GA_EMPLOYERS = [
   {
@@ -99,8 +120,28 @@ export const ApplicationTrackerView: React.FC<ApplicationTrackerViewProps> = ({
   const [priority, setPriority] = useState<'high' | 'medium' | 'standard'>('high');
   const [isGeneratingAction, setIsGeneratingAction] = useState(false);
   const [copiedLedger, setCopiedLedger] = useState(false);
+  const [trackerNotice, setTrackerNotice] = useState<string | null>(null);
+
+  const findDuplicate = (companyName: string, roleTitle?: string) =>
+    items.find(
+      (it) =>
+        it.company.trim().toLowerCase() === companyName.trim().toLowerCase() &&
+        (roleTitle === undefined || it.role.trim().toLowerCase() === roleTitle.trim().toLowerCase())
+    );
 
   const handleQuickAddPreset = (preset: typeof PRESET_GA_EMPLOYERS[0]) => {
+    // Duplicate detection (fix 2026-11-30): one record per employer from
+    // presets. Re-adding silently created a second record for the same
+    // employer with a different role and wage; now it is refused with a
+    // pointer to the existing record.
+    const existing = findDuplicate(preset.company);
+    if (existing) {
+      setTrackerNotice(
+        `${preset.company} is already in your tracker (${existing.role} — ${existing.stage.replace(/STAGE \d+: /, '')}). It was not added again — update the role or wage on the existing card, or remove it first if you want a fresh record.`
+      );
+      return;
+    }
+    setTrackerNotice(null);
     onAddItem({
       company: preset.company,
       role: preset.role,
@@ -112,6 +153,7 @@ export const ApplicationTrackerView: React.FC<ApplicationTrackerViewProps> = ({
       wageTarget: preset.wageTarget,
       priority: 'high',
       status: 'active',
+      submissionState: 'preparation',
     });
   };
 
@@ -138,6 +180,15 @@ export const ApplicationTrackerView: React.FC<ApplicationTrackerViewProps> = ({
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
+    const dup = findDuplicate(company.trim() || 'Unnamed Employer', role.trim() || 'Role Not Yet Specified');
+    if (dup) {
+      setTrackerNotice(
+        `${dup.company} — ${dup.role} is already in your tracker. It was not added again — update the existing card, or remove it first if you want a fresh record.`
+      );
+      return;
+    }
+    setTrackerNotice(null);
+
     onAddItem({
       company: company.trim() || 'Unnamed Employer',
       role: role.trim() || 'Role Not Yet Specified',
@@ -150,6 +201,7 @@ export const ApplicationTrackerView: React.FC<ApplicationTrackerViewProps> = ({
       wageTarget: wageTarget.trim() || undefined,
       priority,
       status: 'active',
+      submissionState: 'preparation',
     });
 
     // Reset
@@ -180,6 +232,7 @@ export const ApplicationTrackerView: React.FC<ApplicationTrackerViewProps> = ({
         stageItems.forEach((item) => {
           md += `### ${item.company} — ${item.role} (${item.corridor})
 - **Priority:** ${item.priority.toUpperCase()} | **Wage Target:** ${item.wageTarget || 'Standard'}
+- **Submission Status:** ${submissionStatement(item)}
 - **Fair-Chance Policy Notes:** ${item.fairChancePolicyNotes || 'Standard evaluation'}
 - **Contact:** ${item.contactPerson || 'Direct Portal / Recruiter'}
 - **Notes:** ${item.notes}
@@ -270,6 +323,12 @@ export const ApplicationTrackerView: React.FC<ApplicationTrackerViewProps> = ({
           </span>
           <span className="text-[11px] text-stone-400">1-click add to Stage 1 Research</span>
         </div>
+        {trackerNotice && (
+          <div className="flex items-start gap-2 p-2 rounded bg-amber-950/40 border border-amber-600/40 text-[11px] text-amber-200">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>{trackerNotice}</span>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           {PRESET_GA_EMPLOYERS.map((preset, idx) => (
             <button
@@ -515,6 +574,14 @@ export const ApplicationTrackerView: React.FC<ApplicationTrackerViewProps> = ({
                         </div>
                       )}
 
+                      {/* Derived submission statement — computed from
+                          submissionState at render time, never stored text,
+                          so it can never go stale against the stage. */}
+                      <div className={`p-1.5 rounded border text-[10px] ${getSubmissionState(item) === 'preparation' ? 'bg-stone-900 border-stone-800 text-stone-300' : 'bg-emerald-950/40 border-emerald-700/40 text-emerald-200'}`}>
+                        <span className="font-semibold">Submission: </span>
+                        {submissionStatement(item)}
+                      </div>
+
                       {/* MANDATORY NEXT IMMEDIATE ACTION */}
                       <div className="p-2 rounded bg-amber-950/30 border border-amber-600/40 text-[11px] text-amber-200">
                         <span className="font-bold text-amber-400 block mb-0.5">⚡ NEXT IMMEDIATE ACTION:</span>
@@ -534,6 +601,44 @@ export const ApplicationTrackerView: React.FC<ApplicationTrackerViewProps> = ({
                           ))}
                         </select>
                       </div>
+
+                      {/* Submission state — the ONLY way a submission gets
+                          recorded is the participant choosing it here. */}
+                      <div className="flex items-center justify-between gap-1 text-[10px]">
+                        <span className="text-stone-500 font-mono">Submission:</span>
+                        <select
+                          value={getSubmissionState(item)}
+                          onChange={(e) => {
+                            const next = e.target.value as SubmissionState;
+                            onUpdateItem({
+                              ...item,
+                              submissionState: next,
+                              submittedAt:
+                                next === 'submitted' && !item.submittedAt
+                                  ? new Date().toISOString()
+                                  : next === 'preparation'
+                                    ? undefined
+                                    : item.submittedAt,
+                            });
+                          }}
+                          className="bg-stone-900 border border-stone-700 rounded px-2 py-1 text-[10px] text-stone-200 focus:outline-none"
+                        >
+                          <option value="preparation">Not submitted</option>
+                          <option value="submitted">Submitted</option>
+                          <option value="employer_response">Employer responded</option>
+                        </select>
+                      </div>
+
+                      {/* Labeled removal control (the icon-only button in the
+                          card header remains as well). */}
+                      <button
+                        onClick={() => onDeleteItem(item.id)}
+                        className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded bg-stone-900 hover:bg-rose-950/50 border border-stone-800 hover:border-rose-800/60 text-[10px] font-semibold text-stone-400 hover:text-rose-300 transition-colors"
+                        title="Remove this employer from the tracker"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove from tracker</span>
+                      </button>
                     </div>
                   ))
                 )}

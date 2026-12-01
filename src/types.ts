@@ -135,11 +135,21 @@ export type TrackerStage =
   | 'STAGE 3: INTERVIEW & ADVOCACY'
   | 'STAGE 4: ONBOARDING & MILESTONES';
 
+export type SubmissionState = 'preparation' | 'submitted' | 'employer_response';
+
 export interface TrackerItem {
   id: string;
   company: string;
   role: string;
   stage: TrackerStage;
+  /** Submission truth (fix 2026-11-30): preparation, submission, and
+   *  employer response are separate states. A submission may be claimed
+   *  only when this is 'submitted' or 'employer_response', set by an
+   *  explicit user action — never inferred from package generation or
+   *  from stage alone. Undefined (legacy items) reads as 'preparation'. */
+  submissionState?: SubmissionState;
+  /** ISO date the user marked the application submitted. */
+  submittedAt?: string;
   corridor: 'Atlanta Metro' | 'Macon / Central GA' | 'Savannah / Coastal' | 'Statewide GA';
   dateAdded: string;
   dateUpdated: string;

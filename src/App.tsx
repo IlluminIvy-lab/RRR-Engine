@@ -291,7 +291,23 @@ export default function App() {
 
   const handleUpdateTrackerStage = (id: string, newStage: TrackerStage) => {
     setTrackerItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, stage: newStage, dateUpdated: new Date().toISOString() } : item))
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        // Submission truth: moving an item back to Stage 1 (research) puts
+        // it back in preparation — any recorded submission is cleared, so
+        // no derived statement can keep claiming a submission the current
+        // state no longer supports.
+        if (newStage === 'STAGE 1: RESEARCH & TARGETING') {
+          return {
+            ...item,
+            stage: newStage,
+            submissionState: 'preparation' as const,
+            submittedAt: undefined,
+            dateUpdated: new Date().toISOString(),
+          };
+        }
+        return { ...item, stage: newStage, dateUpdated: new Date().toISOString() };
+      })
     );
     showToast(`Moved to ${newStage}`);
   };
@@ -516,16 +532,20 @@ export default function App() {
               showToast('Package updated');
             }}
             onSendToTracker={(company, role) => {
+              // Submission truth: a generated package is PREPARATION, not a
+              // submission. The item enters at Stage 1 with submissionState
+              // 'preparation'; only the participant can mark it submitted.
               handleAddTrackerItem({
                 company,
                 role,
-                stage: 'STAGE 2: APPLICATION & OUTREACH',
+                stage: 'STAGE 1: RESEARCH & TARGETING',
                 corridor: 'Atlanta Metro',
-                notes: 'Generated via Mode 2 Resume & Cover Letter Builder.',
+                notes: 'Employment package generated in the Resume Builder — prepared, not yet submitted.',
                 nextImmediateAction: 'Submit tailored application packet and follow up with hiring team in 48 hours.',
-                fairChancePolicyNotes: 'Direct application submitted with full commercial package.',
+                fairChancePolicyNotes: 'Fair-chance policy not yet verified for this employer.',
                 priority: 'high',
                 status: 'active',
+                submissionState: 'preparation',
               });
               setCurrentMode('tracker');
             }}
