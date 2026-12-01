@@ -31,6 +31,7 @@ import { generateFullPackageDocx } from '../utils/generateFullPackageDocx';
 import { generateFullPackagePdf } from '../utils/generateFullPackagePdf';
 import { printCapabilityTranslator } from '../utils/printCapabilityTranslator';
 import { PromptTextarea } from './common/PromptTextarea';
+import { detectUrgentNeeds, buildTriageMessage } from '../utils/needsTriage';
 
 interface ConsoleMessage {
   id: string;
@@ -104,6 +105,9 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
 
   const [inputVal, setInputVal] = useState('');
   const [activeChip, setActiveChip] = useState<string | null>(null);
+  // Triage fires once per console session (reset restores it), so the
+  // needs-first response can never become a roadblock to the work tools.
+  const triageShownRef = useRef(false);
   const [activeDecisionNodeId, setActiveDecisionNodeId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
@@ -146,6 +150,27 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
           handleSelectDecisionOption(option, node);
           return;
         }
+      }
+    }
+
+    // 1b. Urgent-needs triage (Design ruling, 2026-11-30): when a message
+    // signals an unmet basic need, lead with the need — a housing, food,
+    // ID, or transport crisis is never routed straight into employment
+    // translation. Fires once per session; the work tools stay one
+    // message away afterward.
+    if (!triageShownRef.current) {
+      const urgentNeeds = detectUrgentNeeds(textToSend);
+      if (urgentNeeds.length > 0) {
+        triageShownRef.current = true;
+        const triageMsg: ConsoleMessage = {
+          id: `sys-triage-${Date.now()}`,
+          sender: 'system',
+          type: 'text',
+          content: buildTriageMessage(urgentNeeds),
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        setMessages((prev) => [...prev, triageMsg]);
+        return;
       }
     }
 
@@ -352,6 +377,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
     setInputVal('');
     setActiveChip(null);
     setActiveDecisionNodeId(null);
+    triageShownRef.current = false;
   };
 
   return (

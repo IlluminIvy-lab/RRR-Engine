@@ -25,6 +25,7 @@ import {
 } from '../types';
 import { PromptTextarea } from './common/PromptTextarea';
 import ReactMarkdown from 'react-markdown';
+import { detectUrgentNeeds, mergeNeeds, formatNeedsForContext } from '../utils/needsTriage';
 
 // Tailwind styling for markdown rendered inside advisor (assistant) messages,
 // so answers show formatted text instead of raw ** / ## markers.
@@ -110,8 +111,28 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
-  const buildSessionContextSummary = () => {
+  // Urgent-needs triage (Design ruling, 2026-11-30): recomputed from the
+  // participant's own words + everything they have said in this chat, on
+  // every send — the picture stays current without anyone prompting it.
+  const collectNeeds = (extraText?: string) => {
+    const texts: string[] = [];
+    if (currentTranslation?.rawExperience) texts.push(currentTranslation.rawExperience);
+    messages.filter((m) => m.sender === 'user').forEach((m) => texts.push(m.content));
+    if (extraText) texts.push(extraText);
+    return mergeNeeds(...texts.map((t) => detectUrgentNeeds(t)));
+  };
+
+  const buildSessionContextSummary = (extraText?: string) => {
     let summary = 'CURRENT CANDIDATE SESSION CONTEXT:\n';
+
+    // Narrative context (fix 2026-11-30): the participant's ORIGINAL
+    // natural-language circumstances ride along with the structured data,
+    // so the advisor works from what they actually said — they never have
+    // to re-explain their situation to get a continuous answer.
+    if (currentTranslation?.rawExperience) {
+      summary += `\nPARTICIPANT'S OWN WORDS (their original description of their experience and circumstances — ground truth about their situation):\n"${currentTranslation.rawExperience}"\n\n`;
+    }
+
     if (currentTranslation) {
       summary += `- Translated Commercial Title: ${currentTranslation.commercialTitle}\n`;
       summary += `- Technical Hard Skills: ${currentTranslation.competencies?.hardSkills?.join(', ') || 'N/A'}\n`;
@@ -127,13 +148,14 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
     }
 
     if (trackerItems.length > 0) {
-      summary += `- Target Employers in Tracker: ${trackerItems.map((t) => `${t.company} (${t.role} - ${t.stage})`).join('; ')}\n`;
+      summary += `- Target Employers in Tracker: ${trackerItems.map((t) => `${t.company} (${t.role} - ${t.stage}; submission: ${t.submissionState ?? 'preparation'}; next action: ${t.nextImmediateAction})`).join('; ')}\n`;
     }
 
     if (decisionHistory.length > 0) {
-      const lastStep = decisionHistory[decisionHistory.length - 1];
-      summary += `- Reentry Decision Milestone: ${lastStep.domain} (Phase: ${lastStep.phase}, Choice: ${lastStep.selectedOptionLabel})\n`;
+      summary += `- Reentry Decision History (all steps, in order):\n${decisionHistory.map((d) => `  * Step ${d.stepNumber}: ${d.domain} (Phase: ${d.phase}) — chose "${d.selectedOptionLabel}"`).join('\n')}\n`;
     }
+
+    summary += `\n${formatNeedsForContext(collectNeeds(extraText))}\n`;
 
     return summary;
   };
@@ -153,7 +175,7 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
     setInputVal('');
     setIsLoading(true);
 
-    const sessionContext = buildSessionContextSummary();
+    const sessionContext = buildSessionContextSummary(query);
 
     try {
       if (isOffline) {
@@ -190,7 +212,22 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
       let fallbackAnswer = '';
       const lower = query.toLowerCase();
 
-      if (lower.includes('bullet') || lower.includes('mean')) {
+      // Urgent-needs triage comes first (Design ruling, 2026-11-30): when
+      // the participant's words — now or earlier in this session — signal
+      // an unmet basic need, and they are asking for direction (or raising
+      // the need itself), the answer leads with the need, not employment.
+      const sessionNeeds = collectNeeds(query);
+      const queryNeeds = detectUrgentNeeds(query);
+      const asksForDirection =
+        lower.includes('help') || lower.includes('start') || lower.includes('first') ||
+        lower.includes('what should') || lower.includes('what do i') || lower.includes('stuck') ||
+        lower.includes('overwhelmed');
+      if (sessionNeeds.length > 0 && (queryNeeds.length > 0 || asksForDirection)) {
+        const needLines = sessionNeeds
+          .map((n) => `* **${n.label}** — see the **Georgia Vault** listings under **${n.vaultCategory}** for phone numbers and addresses.`)
+          .join('\n');
+        fallbackAnswer = `**First things first — the basics outrank the job search.**\n\nFrom your own words, these need attention:\n\n${needLines}\n\nUse **Mode 4** (Decision Tree) to sequence the steps, and dial **2-1-1** from any phone for same-night shelter and food referrals in Georgia. Once the basics are moving, ask me anything about the job side and I'll pick it right up.`;
+      } else if (lower.includes('bullet') || lower.includes('mean')) {
         if (currentTranslation?.resumeBullets?.[0]) {
           fallbackAnswer = `**Understanding Your Resume Bullets:**\n\nYour bullets are written using the **Action + Context + Quantified Metric** formula required by corporate Applicant Tracking Systems (ATS).\n\nFor example:\n> "${currentTranslation.resumeBullets[0]}"\n\n* **Action Verb:** Opens with high-agency execution.\n* **Operational Scale:** Highlights volume and precision without institutional stigma.\n* **Bottom-Line Value:** Demonstrates to hiring managers that you operate autonomously with zero supervision required.`;
         } else {
