@@ -26,6 +26,7 @@ import {
 import { PromptTextarea } from './common/PromptTextarea';
 import ReactMarkdown from 'react-markdown';
 import { detectUrgentNeeds, mergeNeeds, formatNeedsForContext } from '../utils/needsTriage';
+import { formatVaultListingsForContext, formatVaultListingsForDisplay } from '../utils/vaultContext';
 
 // Tailwind styling for markdown rendered inside advisor (assistant) messages,
 // so answers show formatted text instead of raw ** / ## markers.
@@ -155,7 +156,14 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
       summary += `- Reentry Decision History (all steps, in order):\n${decisionHistory.map((d) => `  * Step ${d.stepNumber}: ${d.domain} (Phase: ${d.phase}) — chose "${d.selectedOptionLabel}"`).join('\n')}\n`;
     }
 
-    summary += `\n${formatNeedsForContext(collectNeeds(extraText))}\n`;
+    const needs = collectNeeds(extraText);
+    summary += `\n${formatNeedsForContext(needs)}\n`;
+
+    // Georgia Vault read-only access (Design item 3, built 2026-11-30):
+    // the listings matched to the detected needs and the current question
+    // ride along in the context the advisor already receives — one-way,
+    // listings in, no participant data anywhere new.
+    summary += `\n${formatVaultListingsForContext(needs, extraText ?? '')}\n`;
 
     return summary;
   };
@@ -226,7 +234,14 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
         const needLines = sessionNeeds
           .map((n) => `* **${n.label}** — see the **Georgia Vault** listings under **${n.vaultCategory}** for phone numbers and addresses.`)
           .join('\n');
-        fallbackAnswer = `**First things first — the basics outrank the job search.**\n\nFrom your own words, these need attention:\n\n${needLines}\n\nUse **Mode 4** (Decision Tree) to sequence the steps, and dial **2-1-1** from any phone for same-night shelter and food referrals in Georgia. Once the basics are moving, ask me anything about the job side and I'll pick it right up.`;
+        // Offline fallback carries the matched Vault listings directly
+        // (Design item 3): details exactly as listed, verified date shown,
+        // and no eligibility determination — the program decides.
+        const vaultListings = formatVaultListingsForDisplay(sessionNeeds, query);
+        const vaultBlock = vaultListings
+          ? `\n\nFrom the **Georgia Vault** — details exactly as listed; the program itself makes the final call on eligibility:\n\n${vaultListings}`
+          : '';
+        fallbackAnswer = `**First things first — the basics outrank the job search.**\n\nFrom your own words, these need attention:\n\n${needLines}${vaultBlock}\n\nUse **Mode 4** (Decision Tree) to sequence the steps, and dial **2-1-1** from any phone for same-night shelter and food referrals in Georgia. Once the basics are moving, ask me anything about the job side and I'll pick it right up.`;
       } else if (lower.includes('bullet') || lower.includes('mean')) {
         if (currentTranslation?.resumeBullets?.[0]) {
           fallbackAnswer = `**Understanding Your Resume Bullets:**\n\nYour bullets are written using the **Action + Context + Quantified Metric** formula required by corporate Applicant Tracking Systems (ATS).\n\nFor example:\n> "${currentTranslation.resumeBullets[0]}"\n\n* **Action Verb:** Opens with high-agency execution.\n* **Operational Scale:** Highlights volume and precision without institutional stigma.\n* **Bottom-Line Value:** Demonstrates to hiring managers that you operate autonomously with zero supervision required.`;
