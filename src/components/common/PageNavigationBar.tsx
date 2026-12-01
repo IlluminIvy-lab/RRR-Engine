@@ -74,7 +74,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
             ) : currentMode === 'unified' ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-stone-800 text-[#F4EDE1] border border-[#2B2B2B]">
                 <Terminal className="w-3.5 h-3.5 text-[#C99A44]" />
-                <span>Start — All Tools</span>
+                <span>Home — All Tools</span>
               </span>
             ) : currentMode === 'advisor' ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-stone-800 text-sky-400 border border-sky-800/40">
@@ -94,7 +94,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
           </span>
         </div>
 
-        {/* Action Buttons: Back to Start, Saved on this device, Prev, Next */}
+        {/* Action Buttons: Back to Home, Saved on this device, Prev, Next */}
         <div className="flex items-center gap-2 self-end sm:self-center">
           {/* Back to the first screen. The old header navigation grid used to be the
               only way back from the Vault / Advisor screens (Prev does nothing there);
@@ -107,7 +107,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-lg text-xs font-medium text-[#F4EDE1]/85 hover:text-[#F4EDE1] bg-stone-800 hover:bg-stone-700 border border-[#2B2B2B] transition-colors"
             >
               <Home className="w-3.5 h-3.5 text-[#C99A44]" />
-              <span>Start</span>
+              <span>Home</span>
             </button>
           )}
 
