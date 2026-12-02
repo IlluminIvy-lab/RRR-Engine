@@ -222,6 +222,38 @@ export interface GeorgiaResourceItem {
   dateLastVerified?: string;
 }
 
+// Cross-Device Saved Profile (Dec 2, 2026 — spec §5 contents, addendum
+// build step 1). The profile is a needs-and-work record, not an identity
+// dossier: it never holds an SSN, a license/ID number, a full card or
+// account number, or any password.
+export type ProfileNeedKey = 'sleep' | 'food' | 'transport' | 'work' | 'paperwork' | 'money' | 'other';
+export type NeedUrgency = 'urgent' | 'soon' | 'later';
+export type NeedStatus = 'open' | 'in_progress' | 'met';
+
+export interface ProfileAssessmentAnswer {
+  need: ProfileNeedKey;
+  answeredAt: string; // ISO date the person tapped this answer
+}
+
+export interface ProfileNeedState {
+  need: ProfileNeedKey;
+  urgency: NeedUrgency;
+  status: NeedStatus;
+  updatedAt: string; // ISO date this need last changed
+}
+
+export interface CloudProfile {
+  version: 1;
+  /** Session preference only: how the person wants to be addressed. */
+  displayName: string;
+  assessmentAnswers: ProfileAssessmentAnswer[];
+  needs: ProfileNeedState[];
+  /** Work products and their state: the app's own work record, which
+   *  already carries Section 9 claim-verification states per line. */
+  work: AppExportData;
+  updatedAt: string;
+}
+
 // Global Sync & Share
 export interface AppExportData {
   version: string;

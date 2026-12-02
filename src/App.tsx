@@ -9,6 +9,7 @@ import { GeorgiaResourceVault } from './components/GeorgiaResourceVault';
 import { ShareModal } from './components/ShareModal';
 import { PageNavigationBar } from './components/common/PageNavigationBar';
 import { SavedSessionsModal } from './components/SavedSessionsModal';
+import { ProfileSyncPanel } from './components/ProfileSyncPanel';
 import { AIAdvisorChat } from './components/AIAdvisorChat';
 import { 
   AppMode, 
@@ -614,6 +615,16 @@ export default function App() {
         applicationPackages={applicationPackages}
         trackerItems={trackerItems}
         decisionHistory={decisionHistory}
+        profilePanel={
+          <ProfileSyncPanel
+            currentTranslation={currentTranslation}
+            applicationPackages={applicationPackages}
+            trackerItems={trackerItems}
+            decisionHistory={decisionHistory}
+            onLoadProfileWork={handleImportData}
+            showToast={showToast}
+          />
+        }
       />
 
       {/* Share & Cloud Sync Modal */}

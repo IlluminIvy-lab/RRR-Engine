@@ -41,6 +41,9 @@ interface SavedSessionsModalProps {
   applicationPackages: FullApplicationPackage[];
   trackerItems: TrackerItem[];
   decisionHistory: DecisionHistoryEntry[];
+  /** Cross-device profile panel (Dec 2, 2026), rendered under the header.
+   *  Optional so the modal still works without it. */
+  profilePanel?: React.ReactNode;
 }
 
 export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
@@ -59,6 +62,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
   applicationPackages,
   trackerItems,
   decisionHistory,
+  profilePanel,
 }) => {
   const [newSessionName, setNewSessionName] = useState('');
   const [isCreatingNew, setIsCreatingNew] = useState(false);
@@ -126,6 +130,11 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Cross-device profile (Dec 2, 2026): saved on the server, opens
+            on any device with an access code + PIN. The local sessions
+            below are unchanged and stay device-only. */}
+        {profilePanel}
 
         {/* Action Bar: Save Current Session / Start New */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 bg-black/50 p-3 rounded-xl border border-[#2B2B2B]">
