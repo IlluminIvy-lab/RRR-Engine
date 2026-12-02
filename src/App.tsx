@@ -30,6 +30,7 @@ import {
   createProfile,
   unlockProfile,
   persistProfile,
+  writeStoredEnvelope,
   deleteStoredProfile,
   applyAssessmentAnswers,
   mergeDetectedNeeds,
@@ -48,6 +49,19 @@ import {
   setProfileSessions,
 } from './utils/profile';
 import { wipeKey } from './utils/profileCrypto';
+import {
+  ProfileSyncSettings,
+  SYNC_CONFLICT_MESSAGE,
+  readSyncSettings,
+  writeSyncSettings,
+  clearSyncSettings,
+  enableSync,
+  disableSync,
+  deleteKeptCopy,
+  pushProfile,
+  fetchRemoteProfile,
+} from './utils/profileSync';
+import type { ProfileCreateResult, ProfileRemoteUnlockResult } from './components/ProfileGate';
 import type { DetectedNeed, NeedCategory } from './utils/needsTriage';
 
 export default function App() {
@@ -82,6 +96,23 @@ export default function App() {
   // Assessment answers tapped before any profile exists — held to seed
   // a profile created later in the same visit.
   const pendingAssessmentRef = useRef<string[] | null>(null);
+
+  // Redesign Slice 4 (spec §6, sync layer): the other-devices copy.
+  // Settings live in utils/profileSync (handle + server version only,
+  // never content); the state mirrors them for the tailored home, the
+  // ref is what the save chain reads. Sync is opt-in per profile and
+  // off by default — with no settings, nothing in this layer runs and
+  // Slices 1–3 behave exactly as built.
+  const [syncSettings, setSyncSettings] = useState<ProfileSyncSettings | null>(() => readSyncSettings());
+  const syncSettingsRef = useRef<ProfileSyncSettings | null>(syncSettings);
+  // Serializes encrypted saves (and their sync pushes) so rapid
+  // changes can never race two version-checked writes.
+  const persistChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  const applySyncSettings = (next: ProfileSyncSettings | null) => {
+    syncSettingsRef.current = next;
+    setSyncSettings(next);
+  };
 
   const goToVault = (category: string) => {
     setVaultInitialCategory(category);
@@ -297,7 +328,30 @@ export default function App() {
     const key = profileKeyRef.current;
     const salt = profileSaltRef.current;
     if (key && salt) {
-      void persistProfile(key, salt, next);
+      // Slice 4: saves chain — encrypt locally first, then, when the
+      // other-devices copy is on, push the same profile version-
+      // checked. A push that finds this device behind merges the
+      // newest copy in (utils/profileSync) and the merged profile
+      // replaces the in-memory one, with the plain conflict sentence
+      // as a toast. With sync off, the chain is the Slice 2 save and
+      // nothing else runs.
+      persistChainRef.current = persistChainRef.current
+        .then(async () => {
+          await persistProfile(key, salt, next);
+          if (!syncSettingsRef.current) return;
+          // A lock or start-over since this save was queued ends the
+          // chain's interest: the captured key is no longer the
+          // session key.
+          if (profileKeyRef.current !== key) return;
+          const result = await pushProfile(key, salt, next);
+          applySyncSettings(readSyncSettings());
+          if (result.status === 'merged') {
+            setProfile(result.profile);
+            hydrateWorkFromProfile(result.profile);
+            showToast(SYNC_CONFLICT_MESSAGE);
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -312,7 +366,11 @@ export default function App() {
     if (work.decisionHistory !== undefined) setDecisionHistory(work.decisionHistory);
   };
 
-  const handleCreateProfile = async (pin: string, addressedAs?: string): Promise<boolean> => {
+  const handleCreateProfile = async (
+    pin: string,
+    addressedAs?: string,
+    syncHandle?: string,
+  ): Promise<ProfileCreateResult> => {
     try {
       const created = await createProfile(pin);
       let data = created.profile;
@@ -328,10 +386,38 @@ export default function App() {
       profileKeyRef.current = created.key;
       profileSaltRef.current = created.saltB64;
       await persistProfile(created.key, created.saltB64, data);
+      // Slice 4: when the other-devices copy was turned on at
+      // creation, the first push happens BEFORE anything else joins
+      // the profile. A taken name or a failed push rolls the creation
+      // back whole — the profile was just created and holds nothing
+      // yet, and a person who asked for a kept copy never silently
+      // gets a device-only profile instead.
+      if (syncHandle) {
+        const enabled = await enableSync(syncHandle, created.key, created.saltB64, data);
+        if (enabled !== 'ok') {
+          deleteStoredProfile();
+          wipeKey(created.key);
+          profileKeyRef.current = null;
+          profileSaltRef.current = null;
+          return enabled === 'handle-taken' ? 'handle-taken' : 'sync-failed';
+        }
+        applySyncSettings(readSyncSettings());
+      } else {
+        // A fresh device-only profile never inherits sync settings a
+        // previous profile on this device left behind.
+        clearSyncSettings();
+        applySyncSettings(null);
+      }
       // Slice 3 migration: work saved earlier in plaintext (before this
       // profile existed) moves into the encrypted profile, and the
       // plaintext copies are removed once the encrypted write lands.
       await migrateLegacyWorkIntoProfile(created.key, created.saltB64, data);
+      // With sync on, the migrated state is pushed too, so the kept
+      // copy holds the whole profile, not just its first save.
+      if (syncHandle) {
+        await pushProfile(created.key, created.saltB64, data);
+        applySyncSettings(readSyncSettings());
+      }
       setProfile(data);
       setProfileExists(true);
       // Session fix: the visible snapshot list becomes the profile's
@@ -341,32 +427,110 @@ export default function App() {
       setSavedSessions(getProfileSessions(data));
       setActiveSessionId(null);
       hydrateWorkFromProfile(data);
-      showToast('Profile saved on this device — locked with the PIN');
-      return true;
+      showToast(
+        syncHandle
+          ? 'Profile saved — locked with the PIN, and kept for other devices'
+          : 'Profile saved on this device — locked with the PIN',
+      );
+      return 'ok';
     } catch {
-      return false;
+      return 'failed';
     }
   };
 
   const handleUnlockProfile = async (pin: string): Promise<boolean> => {
     const unlocked = await unlockProfile(pin);
     if (!unlocked) return false;
-    profileKeyRef.current = unlocked.key;
-    profileSaltRef.current = unlocked.saltB64;
+    let active = unlocked;
+    let adoptedRemote = false;
+    // Slice 4 newer-copy check: with the other-devices copy on, the
+    // kept copy may be newer than this device's (another device saved
+    // since this one last synced). The check runs BEFORE migration,
+    // so legacy work on this device migrates into whichever copy
+    // wins — never into a copy that is then replaced. A failed check
+    // (offline, or the kept copy does not open with this PIN) leaves
+    // the local unlock exactly as it was.
+    const settings = syncSettingsRef.current;
+    if (settings) {
+      const remote = await fetchRemoteProfile(settings.handle, pin);
+      if (remote.status === 'ok' && remote.serverVersion > settings.serverVersion) {
+        writeStoredEnvelope(remote.envelope);
+        active = { profile: remote.profile, key: remote.key, saltB64: remote.saltB64 };
+        adoptedRemote = true;
+        writeSyncSettings({
+          handle: settings.handle,
+          serverVersion: remote.serverVersion,
+          lastSyncedAt: new Date().toISOString(),
+        });
+        applySyncSettings(readSyncSettings());
+      }
+    }
+    profileKeyRef.current = active.key;
+    profileSaltRef.current = active.saltB64;
     // Slice 3 migration, same as creation: any work set the profile
     // does not yet hold is copied in from the legacy plaintext keys and
     // the plaintext copies are removed (persist first, delete second).
-    await migrateLegacyWorkIntoProfile(unlocked.key, unlocked.saltB64, unlocked.profile);
-    setProfile(unlocked.profile);
+    await migrateLegacyWorkIntoProfile(active.key, active.saltB64, active.profile);
+    setProfile(active.profile);
     setProfileExists(true);
     // Session fix: the visible snapshot list becomes the profile's
     // own; the legacy plaintext list is not shown while a profile is
     // active and stays untouched in its key.
-    setSavedSessions(getProfileSessions(unlocked.profile));
+    setSavedSessions(getProfileSessions(active.profile));
     setActiveSessionId(null);
-    hydrateWorkFromProfile(unlocked.profile);
-    showToast('Profile unlocked');
+    hydrateWorkFromProfile(active.profile);
+    showToast(adoptedRemote ? SYNC_CONFLICT_MESSAGE : 'Profile unlocked');
     return true;
+  };
+
+  // Slice 4: open a profile kept on another device. The sealed copy
+  // is fetched and unlocked on this device (the PIN never leaves it),
+  // stored here verbatim, and from then on this device holds the
+  // profile too — saves on either device update the same kept copy.
+  const handleRemoteUnlockProfile = async (
+    handle: string,
+    pin: string,
+  ): Promise<ProfileRemoteUnlockResult> => {
+    const remote = await fetchRemoteProfile(handle, pin);
+    if (remote.status !== 'ok') return remote.status;
+    writeStoredEnvelope(remote.envelope);
+    profileKeyRef.current = remote.key;
+    profileSaltRef.current = remote.saltB64;
+    writeSyncSettings({
+      handle: handle.trim(),
+      serverVersion: remote.serverVersion,
+      lastSyncedAt: new Date().toISOString(),
+    });
+    applySyncSettings(readSyncSettings());
+    // Same activation as a local unlock, migration included: work
+    // saved earlier in plaintext on THIS device joins the profile
+    // for any set the kept copy does not already hold.
+    await migrateLegacyWorkIntoProfile(remote.key, remote.saltB64, remote.profile);
+    setProfile(remote.profile);
+    setProfileExists(true);
+    setSavedSessions(getProfileSessions(remote.profile));
+    setActiveSessionId(null);
+    hydrateWorkFromProfile(remote.profile);
+    showToast('Profile unlocked');
+    return 'ok';
+  };
+
+  // Slice 4: turn the other-devices copy on for the active profile
+  // (the tailored home's control). The first push carries the whole
+  // current profile.
+  const handleEnableSync = async (handle: string): Promise<'ok' | 'handle-taken' | 'unreachable'> => {
+    if (!profile || !profileKeyRef.current || !profileSaltRef.current) return 'unreachable';
+    const result = await enableSync(handle, profileKeyRef.current, profileSaltRef.current, profile);
+    if (result === 'ok') applySyncSettings(readSyncSettings());
+    return result;
+  };
+
+  // Slice 4: turn the copy off. This device forgets the settings
+  // either way; the result says whether the kept copy was deleted.
+  const handleDisableSync = async (): Promise<'deleted' | 'copy-left'> => {
+    const result = await disableSync();
+    applySyncSettings(null);
+    return result;
   };
 
   // Slice 3: mark a need addressed (or put it back) from the tailored
@@ -397,6 +561,12 @@ export default function App() {
     // sessions key (the profile's snapshots die with the ciphertext,
     // never into the plaintext list).
     legacyPersistGateRef.current.armSessions();
+    // Slice 4: starting over deletes the kept copy too, when the
+    // other-devices copy is on — the start-over confirm said so.
+    if (syncSettingsRef.current) {
+      void deleteKeptCopy();
+      applySyncSettings(null);
+    }
     deleteStoredProfile();
     wipeKey(profileKeyRef.current);
     profileKeyRef.current = null;
@@ -634,6 +804,13 @@ export default function App() {
       localStorage.removeItem('rrr_tracker_items');
       localStorage.removeItem('rrr_decision_history');
     } catch {}
+    // Slice 4: the wipe destroys the kept copy too, when the
+    // other-devices copy is on — best-effort, like every delete of
+    // the copy; the local settings go either way.
+    if (syncSettingsRef.current) {
+      void deleteKeptCopy();
+      applySyncSettings(null);
+    }
     deleteStoredProfile();
     wipeKey(profileKeyRef.current);
     profileKeyRef.current = null;
@@ -799,6 +976,8 @@ export default function App() {
             onAssessmentAnswered={handleAssessmentAnswered}
             onCreateProfile={handleCreateProfile}
             onUnlockProfile={handleUnlockProfile}
+            onRemoteUnlockProfile={handleRemoteUnlockProfile}
+            syncHandle={syncSettings?.handle ?? null}
             onStartOverProfile={handleStartOverProfile}
             onProfileActive={() => setEntryView('toolhome')}
           />
@@ -837,6 +1016,10 @@ export default function App() {
                   onAssessmentAnswered={handleAssessmentAnswered}
                   onUpdateAddressedAs={handleUpdateAddressedAs}
                   onLockProfile={handleLockProfile}
+                  syncHandle={syncSettings?.handle ?? null}
+                  syncLastSyncedAt={syncSettings?.lastSyncedAt ?? null}
+                  onEnableSync={handleEnableSync}
+                  onDisableSync={handleDisableSync}
                 />
               ) : (
                 <ToolHome

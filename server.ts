@@ -4,10 +4,117 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import { translateCapabilityOffline, generateFullPackageOffline } from './src/utils/offlineEngine';
 import { normalizePackage } from './src/utils/provenance';
+import {
+  JsonFileProfileSyncStore,
+  normalizeHandle,
+  isValidHandle,
+  isValidEnvelope,
+} from './server/profileSyncStore';
 
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
+
+  // -------------------------------------------------------------
+  // SEALED-PROFILE SYNC (Slice 4 — redesign spec §6)
+  //
+  // The server holds sealed copies it cannot read: a profile envelope
+  // (ciphertext only), addressed by a profile name the user chose.
+  // No key material ever reaches this process — the PIN and its
+  // derived key never leave the device — so these endpoints store,
+  // fetch, and version-check opaque envelopes and nothing more.
+  // Registered BEFORE the global JSON parser so envelopes get their
+  // own, larger body limit.
+  // -------------------------------------------------------------
+  const profileSyncStore = new JsonFileProfileSyncStore(
+    process.env.PROFILE_STORE_PATH || path.resolve('data', 'profile-sync-store.json'),
+  );
+
+  // Fetch throttling, per profile name: a downloaded envelope can be
+  // ground offline against the 4–6 digit PIN space, and the Argon2id
+  // derivation cost on the device is the real throttle on that — this
+  // limiter only slows bulk harvesting of envelopes; it does not, and
+  // is not claimed to, make a fetched envelope safe.
+  const FETCH_LIMIT = 30;
+  const FETCH_WINDOW_MS = 10 * 60 * 1000;
+  const fetchLog = new Map<string, number[]>();
+  function fetchAllowed(handleKey: string): boolean {
+    const now = Date.now();
+    const recent = (fetchLog.get(handleKey) ?? []).filter((t) => now - t < FETCH_WINDOW_MS);
+    if (recent.length >= FETCH_LIMIT) {
+      fetchLog.set(handleKey, recent);
+      return false;
+    }
+    recent.push(now);
+    fetchLog.set(handleKey, recent);
+    return true;
+  }
+
+  app.use('/api/profile-sync', express.json({ limit: '2mb' }));
+
+  app.post('/api/profile-sync', async (req, res) => {
+    const { handle, envelope } = req.body ?? {};
+    if (!isValidHandle(handle)) {
+      return res.status(400).json({ error: 'A profile name of 2 to 40 letters, numbers, spaces, hyphens, or apostrophes is required' });
+    }
+    if (!isValidEnvelope(envelope)) {
+      return res.status(400).json({ error: 'A sealed profile envelope is required' });
+    }
+    const result = await profileSyncStore.create({
+      handle: handle.trim(),
+      envelope,
+      version: 1,
+      updatedAt: new Date().toISOString(),
+    });
+    if (result === 'exists') {
+      return res.status(409).json({ error: 'That profile name is already in use' });
+    }
+    const record = await profileSyncStore.get(normalizeHandle(handle));
+    return res.status(201).json({ handle: record?.handle, version: 1, updatedAt: record?.updatedAt });
+  });
+
+  app.get('/api/profile-sync/:handle', async (req, res) => {
+    const handleKey = normalizeHandle(req.params.handle);
+    if (!fetchAllowed(handleKey)) {
+      return res.status(429).json({ error: 'Too many fetches for this profile name — try again later' });
+    }
+    const record = await profileSyncStore.get(handleKey);
+    if (!record) {
+      return res.status(404).json({ error: 'No profile is kept under that name' });
+    }
+    return res.json({
+      handle: record.handle,
+      envelope: record.envelope,
+      version: record.version,
+      updatedAt: record.updatedAt,
+    });
+  });
+
+  app.put('/api/profile-sync/:handle', async (req, res) => {
+    const { envelope, baseVersion } = req.body ?? {};
+    if (!isValidEnvelope(envelope)) {
+      return res.status(400).json({ error: 'A sealed profile envelope is required' });
+    }
+    if (typeof baseVersion !== 'number' || !Number.isInteger(baseVersion) || baseVersion < 1) {
+      return res.status(400).json({ error: 'The version this write is based on is required' });
+    }
+    const result = await profileSyncStore.update(normalizeHandle(req.params.handle), envelope, baseVersion);
+    if (result.status === 'missing') {
+      return res.status(404).json({ error: 'No profile is kept under that name' });
+    }
+    if (result.status === 'stale') {
+      return res.status(409).json({ error: 'A newer copy is kept', currentVersion: result.currentVersion });
+    }
+    return res.json({ version: result.record.version, updatedAt: result.record.updatedAt });
+  });
+
+  app.delete('/api/profile-sync/:handle', async (req, res) => {
+    const removed = await profileSyncStore.remove(normalizeHandle(req.params.handle));
+    if (!removed) {
+      return res.status(404).json({ error: 'No profile is kept under that name' });
+    }
+    return res.json({ deleted: true });
+  });
 
   app.use(express.json());
 
@@ -417,7 +524,7 @@ ANTI-FABRICATION CONTRACT (hard rules — violating any of them fails the task):
 
 APP INTERFACE MAP — the ONLY interface elements that exist in this app. When you tell the user where to go or what to tap, use ONLY these:
 - The first screen ("Home") is an entry screen: the RealReentryRegister wordmark, the line "Reentry... REALLY!", and one question — "What matters most right now?" — with large tap choices (A place to sleep, Food, Paperwork or ID, Getting to places, Work, Money or banking, Something else). The user may tap more than one; tapping "Continue" takes them to the help for the most urgent thing they picked (usually the matching Georgia Vault category; Work opens Mode 1; Something else opens this Advisor chat). Every session starts there.
-- Profiles (saved on the device only): the first screen also carries a profile line. When no profile is saved on the device it reads "Save a profile on this device" and opens profile creation: first a plain-language statement the user must acknowledge (the profile is scrambled on the device and locked with a PIN; a forgotten PIN means the profile cannot be unlocked by anyone — there is no reset and no recovery), then a PIN choice of 4 to 6 digits (6 recommended), with an optional "what should the tools call you" field. When a profile IS saved on the device, the line reads "I have a profile — unlock it" and opens a PIN entry that unlocks the profile on that device; a wrong PIN only gets a plain error, and a "Forgot the PIN — start over" option deletes the saved profile for good after a confirmation, returning to the opening question. A profile stores the opening-question answers, the urgent-needs list, and the user's work (Mode 3 tracker items, the Mode 1 translation, Mode 2 application packages, Mode 4 decision steps) — all of it scrambled on the device. While it is unlocked, needs the user names in the console or this Advisor chat are saved into it as they go, and so is work done in the tools. The first time a profile is created or unlocked, any work saved earlier in plain form on the device moves into the profile and the plain copies are deleted. With no profile active, the tools save in plain form on the device exactly as they always have. The PIN never leaves the device and is never sent to any server. Session snapshots (in the "Saved on this device" panel) follow the same split, with one difference: they do not move. With no profile active, snapshots are saved in plain form on the device, as they always have been. While a profile is unlocked, the panel lists the profile's own snapshots, and saving a session stores the snapshot inside the sealed profile, locked with the PIN. Snapshots saved earlier in plain form are not shown while the profile is unlocked — they are still on the device and show again once the profile is locked — and locking keeps the profile's snapshots inside the profile: none of them ever appears in the plain list. Everything on the first screen also works with no profile at all.
+- Profiles (saved on the device only): the first screen also carries a profile line. When no profile is saved on the device it reads "Save a profile on this device" and opens profile creation: first a plain-language statement the user must acknowledge (the profile is scrambled on the device and locked with a PIN; a forgotten PIN means the profile cannot be unlocked by anyone — there is no reset and no recovery), then a PIN choice of 4 to 6 digits (6 recommended), with an optional "what should the tools call you" field. When a profile IS saved on the device, the line reads "I have a profile — unlock it" and opens a PIN entry that unlocks the profile on that device; a wrong PIN only gets a plain error, and a "Forgot the PIN — start over" option deletes the saved profile for good after a confirmation, returning to the opening question. A profile stores the opening-question answers, the urgent-needs list, and the user's work (Mode 3 tracker items, the Mode 1 translation, Mode 2 application packages, Mode 4 decision steps) — all of it scrambled on the device. While it is unlocked, needs the user names in the console or this Advisor chat are saved into it as they go, and so is work done in the tools. The first time a profile is created or unlocked, any work saved earlier in plain form on the device moves into the profile and the plain copies are deleted. With no profile active, the tools save in plain form on the device exactly as they always have. The PIN never leaves the device and is never sent to any server. Session snapshots (in the "Saved on this device" panel) follow the same split, with one difference: they do not move. With no profile active, snapshots are saved in plain form on the device, as they always have been. While a profile is unlocked, the panel lists the profile's own snapshots, and saving a session stores the snapshot inside the sealed profile, locked with the PIN. Snapshots saved earlier in plain form are not shown while the profile is unlocked — they are still on the device and show again once the profile is locked — and locking keeps the profile's snapshots inside the profile: none of them ever appears in the plain list. A profile can also be kept on other devices — an optional copy, off unless the user turns it on (at profile creation, or later in the "Your profile" section of the tailored home, which also turns it off). The user picks a profile name for the copy. The server holds the sealed profile under that name and cannot read it: it can see only the profile name, that a copy exists, the sealed copy's size, and when it was last updated. The PIN and its key are never sent to the server — opening the kept copy on another device means choosing "Open a profile kept on another device" on that device's first screen and typing the profile name and the PIN there; the unlocking happens on that device. Every save on any device updates the kept copy; if a copy was changed on another device, the user is told "This profile was updated on another device. The newest copy is shown." A forgotten PIN loses the profile on every device — there is still no reset and no recovery. Turning the other-devices copy off deletes the kept copy; starting over or using the privacy wipe deletes it too, when it is on. Everything on the first screen also works with no profile at all.
 - The tailored home: while a profile is unlocked, "Home" is a tailored home instead of the plain tool home. From the top: a gold-edged "Needs attention now" card listing the profile's still-open urgent needs in urgency order, each with a "Next step" link to its Georgia Vault category and a "Mark addressed" control (when nothing is open, the card shows one quiet line, "Nothing urgent right now."); then "Your work in progress" — the tracker count and most recent employer, the translation, the application packages, and the decision steps, ordered by most recent activity, each opening its tool; then the same tool cards as the tool home; then a "Your profile" section showing the opening-question answers (with a "Change the answers" control that re-runs the question), the needs list with each need marked "Still open" or "Addressed" and a control to move it either way, the "what the tools call you" name with a control to set or change it, the plain-language locked-with-the-PIN statement, and a "Lock the profile" link.
 - The entry screen's "Just show me the tools" link skips the question and opens the tool home: large cards for each tool (Mode 1 Translator, Mode 2 Resume Builder, Georgia Vault, Mode 3 Tracker, Mode 4 Decision Tree) plus a "Say it in your own words" card that opens the Unified Console. While a profile is unlocked, that link (and the "Home" link on the tool home and console screens) opens the tailored home instead.
 - The Unified Console is a plain prompt box with quick-fill example chips and tool cards that open each tool. Its prompt box has a microphone button for voice input. The entry screen and the tool home also have a small floating "Voice" pill that opens the console.

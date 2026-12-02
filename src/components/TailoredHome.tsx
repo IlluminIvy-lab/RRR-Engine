@@ -56,6 +56,13 @@ interface TailoredHomeProps {
   onAssessmentAnswered: (selectedChoiceIds: string[]) => void;
   onUpdateAddressedAs: (value: string | undefined) => void;
   onLockProfile: () => void;
+  /** Slice 4: the profile name when the other-devices copy is on,
+   *  else null. Sync is off by default and per profile. */
+  syncHandle: string | null;
+  /** ISO timestamp of the last successful copy, when known. */
+  syncLastSyncedAt: string | null;
+  onEnableSync: (handle: string) => Promise<'ok' | 'handle-taken' | 'unreachable'>;
+  onDisableSync: () => Promise<'deleted' | 'copy-left'>;
 }
 
 const sectionHeadingClass =
@@ -93,11 +100,20 @@ export const TailoredHome: React.FC<TailoredHomeProps> = ({
   onAssessmentAnswered,
   onUpdateAddressedAs,
   onLockProfile,
+  syncHandle,
+  syncLastSyncedAt,
+  onEnableSync,
+  onDisableSync,
 }) => {
   const [editingAnswers, setEditingAnswers] = useState(false);
   const [draftChoices, setDraftChoices] = useState<Set<EntryChoiceId>>(new Set());
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
+  const [syncFormOpen, setSyncFormOpen] = useState(false);
+  const [draftHandle, setDraftHandle] = useState('');
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+  const [confirmingSyncOff, setConfirmingSyncOff] = useState(false);
 
   const activeNeeds = profile.needs
     .filter((n) => n.status === 'active')
@@ -486,6 +502,141 @@ export const TailoredHome: React.FC<TailoredHomeProps> = ({
             <Lock className="w-4 h-4 text-[#C99A44]" />
             <span>Lock the profile</span>
           </button>
+        </div>
+
+        {/* The other-devices copy (Slice 4) — opt-in, off by default.
+            The words here match the creation statement: what the
+            server holds, what it can see, and the PIN rule. */}
+        <div className="mt-5 border-t border-[#F4EDE1]/15 pt-4">
+          <h4 className="text-sm font-semibold text-[#F4EDE1]">This profile on other devices</h4>
+          {syncHandle ? (
+            <>
+              <p className="text-base text-[#F4EDE1]/85 mt-1 leading-relaxed">
+                A sealed copy is kept under the profile name “{syncHandle}”. The server
+                holding it cannot read it — it sees the name, that a copy exists, its size,
+                and when it was last updated.
+                {syncLastSyncedAt ? ` Last copied ${formatDate(syncLastSyncedAt)}.` : ''}
+              </p>
+              {confirmingSyncOff ? (
+                <div className="mt-2">
+                  <p className="text-base text-[#F4EDE1]/85 leading-relaxed">
+                    Turning the copy off deletes the kept copy. The profile stays on this
+                    device, exactly as it is.
+                  </p>
+                  <div className="flex flex-wrap gap-x-5 gap-y-2 mt-1">
+                    <button
+                      type="button"
+                      disabled={syncBusy}
+                      onClick={async () => {
+                        setSyncBusy(true);
+                        const result = await onDisableSync();
+                        setSyncBusy(false);
+                        setConfirmingSyncOff(false);
+                        setSyncNote(
+                          result === 'deleted'
+                            ? 'The kept copy is deleted. This profile now lives on this device only.'
+                            : 'This device will not copy the profile anymore. The copy already kept could not be reached to delete it, so it is still held — turn the copy on again from a device that can reach it to delete it.',
+                        );
+                      }}
+                      className="inline-flex items-center min-h-[44px] text-sm font-semibold text-[#C99A44] underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors disabled:opacity-40"
+                    >
+                      Delete the kept copy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingSyncOff(false)}
+                      className="inline-flex items-center min-h-[44px] text-sm text-[#F4EDE1]/85 underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors"
+                    >
+                      Keep the copy
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSyncNote(null);
+                    setConfirmingSyncOff(true);
+                  }}
+                  className="inline-flex items-center min-h-[44px] text-sm text-[#F4EDE1]/85 underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors"
+                >
+                  Turn off the other-devices copy
+                </button>
+              )}
+            </>
+          ) : syncFormOpen ? (
+            <div className="mt-2">
+              <p className="text-base text-[#F4EDE1]/85 leading-relaxed">
+                A sealed copy is kept under a profile name, so the same profile opens on
+                another device with the name and the PIN. The server holding the copy
+                cannot read it: it sees the name, that a copy exists, how big the sealed
+                copy is, and when it was last updated. The PIN is never sent anywhere. If
+                the PIN is forgotten, the profile is lost on every device.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <input
+                  type="text"
+                  autoComplete="off"
+                  maxLength={40}
+                  value={draftHandle}
+                  onChange={(e) => setDraftHandle(e.target.value.replace(/\s+/g, ' ').slice(0, 40))}
+                  aria-label="Profile name for the kept copy"
+                  placeholder="A word or short phrase"
+                  className="min-h-[44px] rounded-xl bg-[#0B0F0E]/60 border border-[#F4EDE1]/25 px-4 text-base text-[#F4EDE1] placeholder:text-[#F4EDE1]/35 focus:border-[#C99A44] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={syncBusy || draftHandle.trim().length < 2}
+                  onClick={async () => {
+                    setSyncBusy(true);
+                    setSyncNote(null);
+                    const result = await onEnableSync(draftHandle.trim());
+                    setSyncBusy(false);
+                    if (result === 'ok') {
+                      setSyncFormOpen(false);
+                      setDraftHandle('');
+                    } else if (result === 'handle-taken') {
+                      setSyncNote('That profile name is already in use. Pick a different name.');
+                    } else {
+                      setSyncNote('The kept copy could not be saved — the connection did not go through. Try again.');
+                    }
+                  }}
+                  className="inline-flex items-center min-h-[44px] text-sm font-semibold text-[#C99A44] underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors disabled:opacity-40"
+                >
+                  Turn on the copy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncFormOpen(false)}
+                  className="inline-flex items-center min-h-[44px] text-sm text-[#F4EDE1]/85 underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors"
+                >
+                  Not now
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="text-base text-[#F4EDE1]/85 mt-1 leading-relaxed">
+                This profile lives on this device only. A sealed copy can be kept so the
+                same profile opens on another device — off unless it is turned on.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncNote(null);
+                  setSyncFormOpen(true);
+                }}
+                className="inline-flex items-center min-h-[44px] text-sm text-[#F4EDE1]/85 underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors"
+              >
+                Keep this profile on other devices too
+              </button>
+            </>
+          )}
+          {syncNote && (
+            <p role="alert" className="mt-2 text-sm text-[#F4EDE1]/85 leading-relaxed">
+              {syncNote}
+            </p>
+          )}
         </div>
       </section>
 

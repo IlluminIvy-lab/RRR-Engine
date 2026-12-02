@@ -110,6 +110,17 @@ export function hasStoredProfile(): boolean {
   return readStoredEnvelope() !== null;
 }
 
+/** Store an envelope verbatim (Slice 4): the kept copy fetched from
+ *  the server during a remote open IS this device's stored envelope —
+ *  same salt, same ciphertext, already sealed. persistProfile is for
+ *  envelopes this device encrypts itself; this is for one that
+ *  arrives sealed. */
+export function writeStoredEnvelope(envelope: SealedEnvelope): void {
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(envelope));
+  } catch {}
+}
+
 export function deleteStoredProfile(): void {
   try {
     localStorage.removeItem(PROFILE_STORAGE_KEY);

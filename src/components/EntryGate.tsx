@@ -19,7 +19,13 @@ import {
 } from 'lucide-react';
 import { AppMode } from '../types';
 import type { NeedCategory as TriageNeedCategory } from '../utils/needsTriage';
-import { ProfileCreate, ProfileUnlock } from './ProfileGate';
+import {
+  ProfileCreate,
+  ProfileUnlock,
+  ProfileRemoteUnlock,
+  ProfileCreateResult,
+  ProfileRemoteUnlockResult,
+} from './ProfileGate';
 
 /**
  * Slice 1 of the redesign (spec: redesign-spec-2026-12-01.md §§2–3, 7),
@@ -140,11 +146,23 @@ interface EntryGateProps {
    *  created later in the visit. */
   onAssessmentAnswered?: (selectedChoiceIds: string[]) => void;
   /** Slice 2: create + store a profile under this PIN (App seeds it
-   *  from the held assessment answers). Resolves true on success. */
-  onCreateProfile: (pin: string, addressedAs?: string) => Promise<boolean>;
+   *  from the held assessment answers). Slice 4: a profile name means
+   *  the other-devices copy was turned on at creation; the result
+   *  names a taken name or a failed copy instead of a bare false. */
+  onCreateProfile: (
+    pin: string,
+    addressedAs?: string,
+    syncHandle?: string,
+  ) => Promise<ProfileCreateResult>;
   /** Slice 2: unlock the stored profile with this PIN. Resolves true
    *  on success; false means wrong PIN. */
   onUnlockProfile: (pin: string) => Promise<boolean>;
+  /** Slice 4: open a profile kept on another device — profile name +
+   *  PIN, fetched and unlocked on this device. */
+  onRemoteUnlockProfile: (handle: string, pin: string) => Promise<ProfileRemoteUnlockResult>;
+  /** Slice 4: the profile name when the stored profile's
+   *  other-devices copy is on (start-over copy names it). */
+  syncHandle?: string | null;
   /** Slice 2: wipe the stored profile ciphertext for good (start over). */
   onStartOverProfile: () => void;
   /** Slice 2: a profile just became active — App lands the person on
@@ -160,11 +178,13 @@ export const EntryGate: React.FC<EntryGateProps> = ({
   onAssessmentAnswered,
   onCreateProfile,
   onUnlockProfile,
+  onRemoteUnlockProfile,
+  syncHandle,
   onStartOverProfile,
   onProfileActive,
 }) => {
   const [selected, setSelected] = useState<Set<EntryChoiceId>>(new Set());
-  const [gateView, setGateView] = useState<'gate' | 'create' | 'unlock'>('gate');
+  const [gateView, setGateView] = useState<'gate' | 'create' | 'unlock' | 'remote'>('gate');
 
   const toggle = (id: EntryChoiceId) => {
     setSelected((prev) => {
@@ -192,10 +212,10 @@ export const EntryGate: React.FC<EntryGateProps> = ({
   if (gateView === 'create') {
     return (
       <ProfileCreate
-        onCreate={async (pin, addressedAs) => {
-          const ok = await onCreateProfile(pin, addressedAs);
-          if (ok) onProfileActive();
-          return ok;
+        onCreate={async (pin, addressedAs, syncHandle) => {
+          const result = await onCreateProfile(pin, addressedAs, syncHandle);
+          if (result === 'ok') onProfileActive();
+          return result;
         }}
         onCancel={() => setGateView('gate')}
       />
@@ -213,6 +233,20 @@ export const EntryGate: React.FC<EntryGateProps> = ({
         onStartOver={() => {
           onStartOverProfile();
           setGateView('gate');
+        }}
+        onCancel={() => setGateView('gate')}
+        syncHandle={syncHandle}
+      />
+    );
+  }
+
+  if (gateView === 'remote') {
+    return (
+      <ProfileRemoteUnlock
+        onRemoteUnlock={async (handle, pin) => {
+          const result = await onRemoteUnlockProfile(handle, pin);
+          if (result === 'ok') onProfileActive();
+          return result;
         }}
         onCancel={() => setGateView('gate')}
       />
@@ -313,16 +347,33 @@ export const EntryGate: React.FC<EntryGateProps> = ({
             </span>
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={() => setGateView('create')}
-            className="inline-flex items-center gap-2 min-h-[44px] px-3 text-sm text-[#F4EDE1]/70 hover:text-[#F4EDE1] transition-colors"
-          >
-            <KeyRound className="w-4 h-4 text-[#C99A44]" />
-            <span className="underline decoration-[#C99A44]/50 underline-offset-4">
-              Save a profile on this device
-            </span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setGateView('create')}
+              className="inline-flex items-center gap-2 min-h-[44px] px-3 text-sm text-[#F4EDE1]/70 hover:text-[#F4EDE1] transition-colors"
+            >
+              <KeyRound className="w-4 h-4 text-[#C99A44]" />
+              <span className="underline decoration-[#C99A44]/50 underline-offset-4">
+                Save a profile on this device
+              </span>
+            </button>
+            {/* Slice 4: the new-device door — a profile kept on other
+                devices opens here with its name and PIN. Shown only
+                when this device holds no profile of its own. */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setGateView('remote')}
+                className="inline-flex items-center gap-2 min-h-[44px] px-3 text-sm text-[#F4EDE1]/70 hover:text-[#F4EDE1] transition-colors"
+              >
+                <KeyRound className="w-4 h-4 text-[#C99A44]" />
+                <span className="underline decoration-[#C99A44]/50 underline-offset-4">
+                  Open a profile kept on another device
+                </span>
+              </button>
+            </div>
+          </>
         )}
       </div>
 
