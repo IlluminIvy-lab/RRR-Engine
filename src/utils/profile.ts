@@ -1,4 +1,11 @@
 import type { DetectedNeed, NeedCategory } from './needsTriage';
+import type {
+  TrackerItem,
+  TranslationResult,
+  FullApplicationPackage,
+  DecisionHistoryEntry,
+} from '../types';
+import { normalizePackage } from './provenance';
 import {
   SealedEnvelope,
   deriveKeyFromPin,
@@ -261,6 +268,185 @@ export function mergeDetectedNeeds(profile: ProfileData, detected: DetectedNeed[
   profile.needs.sort((a, b) => a.urgency - b.urgency);
   if (changed) profile.updatedAt = now;
   return changed;
+}
+
+/* ------------------------------------------------------------------ */
+/* Work products (Slice 3) — spec §5: tracker items, the current       */
+/* translation, application packages, and decision steps live inside   */
+/* profile.work, encrypted at rest like the rest of the profile.       */
+/* ------------------------------------------------------------------ */
+
+/** The typed view over ProfileWorkSection's index-signed fields.
+ *  A field is ABSENT (undefined) until the set exists in the profile —
+ *  that distinction is what lets migration tell "never migrated" from
+ *  "migrated, currently empty" (an empty array, or a null translation
+ *  the person cleared). */
+export interface ProfileWorkData {
+  trackerItems?: TrackerItem[];
+  translation?: TranslationResult | null;
+  packages?: FullApplicationPackage[];
+  decisionHistory?: DecisionHistoryEntry[];
+}
+
+export type ProfileWorkSet = keyof ProfileWorkData;
+
+export const PROFILE_WORK_SETS: ProfileWorkSet[] = [
+  'trackerItems',
+  'translation',
+  'packages',
+  'decisionHistory',
+];
+
+export function getProfileWork(profile: ProfileData): ProfileWorkData {
+  const w = profile.work ?? { schemaVersion: 1 as const };
+  return {
+    trackerItems: w.trackerItems as TrackerItem[] | undefined,
+    translation: w.translation as TranslationResult | null | undefined,
+    packages: w.packages as FullApplicationPackage[] | undefined,
+    decisionHistory: w.decisionHistory as DecisionHistoryEntry[] | undefined,
+  };
+}
+
+/** Write work sets into the profile (in memory; persist via
+ *  persistProfile). Only the sets named in `patch` are touched. */
+export function setProfileWork(profile: ProfileData, patch: Partial<ProfileWorkData>): void {
+  if (!profile.work) profile.work = { schemaVersion: 1 };
+  for (const set of PROFILE_WORK_SETS) {
+    if (Object.prototype.hasOwnProperty.call(patch, set)) {
+      profile.work[set] = patch[set];
+    }
+  }
+}
+
+/** The legacy plaintext localStorage keys the tools used before the
+ *  profile existed (and still use whenever no profile is active). */
+export const LEGACY_WORK_KEYS: Record<ProfileWorkSet, string> = {
+  trackerItems: 'rrr_tracker_items',
+  translation: 'rrr_last_translation',
+  packages: 'rrr_application_packages',
+  decisionHistory: 'rrr_decision_history',
+};
+
+export interface WorkMigrationResult {
+  /** Sets copied from legacy plaintext into the profile in this pass. */
+  migrated: ProfileWorkSet[];
+}
+
+function parseLegacySet<T>(raw: string | null): T | undefined {
+  if (raw === null) return undefined;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Copy legacy plaintext work data into the profile, per set, in memory.
+ *
+ * A set migrates only when the profile does not already hold that set:
+ * once a set lives in the profile, the profile is its home, and a
+ * plaintext copy that appears later was written by a no-profile visit —
+ * deleting or overwriting from it could destroy newer work, so it is
+ * left exactly as the no-profile tools left it. Unparseable legacy data
+ * is likewise left untouched rather than deleted.
+ *
+ * This function does NOT persist or delete anything; the caller
+ * persists the encrypted profile FIRST and only then removes the
+ * migrated sets' legacy keys (see migrateLegacyWorkIntoProfile), so a
+ * failed write can never strand the only copy.
+ */
+export function migrateLegacyWork(profile: ProfileData): WorkMigrationResult {
+  const migrated: ProfileWorkSet[] = [];
+  const held = getProfileWork(profile);
+  const patch: Partial<ProfileWorkData> = {};
+  const read = (set: ProfileWorkSet): string | null => {
+    try {
+      return localStorage.getItem(LEGACY_WORK_KEYS[set]);
+    } catch {
+      return null;
+    }
+  };
+
+  if (held.trackerItems === undefined) {
+    const items = parseLegacySet<TrackerItem[]>(read('trackerItems'));
+    if (Array.isArray(items)) {
+      patch.trackerItems = items;
+      migrated.push('trackerItems');
+    }
+  }
+  if (held.translation === undefined) {
+    const raw = read('translation');
+    // The translation key is REMOVED (not emptied) when no translation
+    // exists, so a present key means a real translation. A key holding
+    // JSON null is treated as "no set" and left in place.
+    const translation = parseLegacySet<TranslationResult>(raw);
+    if (raw !== null && translation && typeof translation === 'object') {
+      patch.translation = translation;
+      migrated.push('translation');
+    }
+  }
+  if (held.packages === undefined) {
+    const pkgs = parseLegacySet<unknown[]>(read('packages'));
+    if (Array.isArray(pkgs)) {
+      // Same normalization App applies when it loads the legacy key, so
+      // pre-provenance packages keep working after migration.
+      patch.packages = pkgs.map(normalizePackage);
+      migrated.push('packages');
+    }
+  }
+  if (held.decisionHistory === undefined) {
+    const history = parseLegacySet<DecisionHistoryEntry[]>(read('decisionHistory'));
+    if (Array.isArray(history)) {
+      patch.decisionHistory = history;
+      migrated.push('decisionHistory');
+    }
+  }
+
+  if (migrated.length > 0) {
+    setProfileWork(profile, patch);
+    profile.updatedAt = new Date().toISOString();
+  }
+  return { migrated };
+}
+
+/**
+ * The full migration App runs the moment a profile becomes active
+ * (creation or unlock): copy legacy work into the profile, persist the
+ * encrypted profile, and only then remove the migrated sets' plaintext
+ * legacy keys — leaving readable copies behind would defeat the
+ * encryption the profile exists for.
+ */
+export async function migrateLegacyWorkIntoProfile(
+  key: Uint8Array,
+  saltB64: string,
+  profile: ProfileData,
+): Promise<WorkMigrationResult> {
+  const result = migrateLegacyWork(profile);
+  if (result.migrated.length > 0) {
+    await persistProfile(key, saltB64, profile);
+    for (const set of result.migrated) {
+      try {
+        localStorage.removeItem(LEGACY_WORK_KEYS[set]);
+      } catch {}
+    }
+  }
+  return result;
+}
+
+/** Mark a need addressed (or hand it back to active) from the tailored
+ *  home or the profile view. Returns true when the profile changed. */
+export function setNeedStatus(
+  profile: ProfileData,
+  category: NeedCategory,
+  status: ProfileNeedStatus,
+): boolean {
+  const need = profile.needs.find((n) => n.category === category);
+  if (!need || need.status === status) return false;
+  need.status = status;
+  need.lastUpdated = new Date().toISOString();
+  profile.updatedAt = need.lastUpdated;
+  return true;
 }
 
 /** The active profile needs in the DetectedNeed shape the advisor and

@@ -11,6 +11,7 @@ import { PageNavigationBar } from './components/common/PageNavigationBar';
 import { SavedSessionsModal } from './components/SavedSessionsModal';
 import { AIAdvisorChat } from './components/AIAdvisorChat';
 import { EntryGate, ToolHome, EntryRoute } from './components/EntryGate';
+import { TailoredHome } from './components/TailoredHome';
 import { 
   AppMode, 
   TranslationResult, 
@@ -33,9 +34,13 @@ import {
   applyAssessmentAnswers,
   mergeDetectedNeeds,
   profileNeedsAsDetected,
+  getProfileWork,
+  setProfileWork,
+  migrateLegacyWorkIntoProfile,
+  setNeedStatus,
 } from './utils/profile';
 import { wipeKey } from './utils/profileCrypto';
-import type { DetectedNeed } from './utils/needsTriage';
+import type { DetectedNeed, NeedCategory } from './utils/needsTriage';
 
 export default function App() {
   const [currentMode, setCurrentMode] = useState<AppMode>('unified');
@@ -198,8 +203,13 @@ export default function App() {
   });
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
-  // Save changes to localStorage
+  // Save changes to localStorage — ONLY while no profile is active.
+  // Slice 3: with a profile active, these four work sets live inside
+  // the encrypted profile instead (see the work-sync effect below), and
+  // the plaintext legacy keys stay absent. With no profile active, the
+  // legacy behavior is exactly what it was before the redesign.
   useEffect(() => {
+    if (profile) return;
     try {
       if (currentTranslation) {
         localStorage.setItem('rrr_last_translation', JSON.stringify(currentTranslation));
@@ -207,25 +217,54 @@ export default function App() {
         localStorage.removeItem('rrr_last_translation');
       }
     } catch {}
-  }, [currentTranslation]);
+  }, [currentTranslation, profile]);
 
   useEffect(() => {
+    if (profile) return;
     try {
       localStorage.setItem('rrr_application_packages', JSON.stringify(applicationPackages));
     } catch {}
-  }, [applicationPackages]);
+  }, [applicationPackages, profile]);
 
   useEffect(() => {
+    if (profile) return;
     try {
       localStorage.setItem('rrr_tracker_items', JSON.stringify(trackerItems));
     } catch {}
-  }, [trackerItems]);
+  }, [trackerItems, profile]);
 
   useEffect(() => {
+    if (profile) return;
     try {
       localStorage.setItem('rrr_decision_history', JSON.stringify(decisionHistory));
     } catch {}
-  }, [decisionHistory]);
+  }, [decisionHistory, profile]);
+
+  // Slice 3 work-sync: while a profile is active, mirror the four work
+  // sets into profile.work and re-encrypt, as they change — the same
+  // save-as-it-happens rule Slice 2 set for the needs state. The JSON
+  // comparison keeps profile-driven renders (needs merges, hydration)
+  // from re-saving in a loop.
+  useEffect(() => {
+    if (!profile || !profileKeyRef.current) return;
+    const held = getProfileWork(profile);
+    const unchanged =
+      JSON.stringify(held.trackerItems ?? null) === JSON.stringify(trackerItems) &&
+      JSON.stringify(held.translation ?? null) === JSON.stringify(currentTranslation ?? null) &&
+      JSON.stringify(held.packages ?? null) === JSON.stringify(applicationPackages) &&
+      JSON.stringify(held.decisionHistory ?? null) === JSON.stringify(decisionHistory);
+    if (unchanged) return;
+    const next = cloneProfile(profile);
+    setProfileWork(next, {
+      trackerItems,
+      translation: currentTranslation,
+      packages: applicationPackages,
+      decisionHistory,
+    });
+    saveProfile(next);
+    // saveProfile is redefined per render; the refs it reads are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, trackerItems, currentTranslation, applicationPackages, decisionHistory]);
 
   useEffect(() => {
     try {
@@ -254,6 +293,17 @@ export default function App() {
     }
   };
 
+  // Slice 3: pull the profile's work sets into App state so the tools
+  // show exactly what the profile holds. Sets the profile does not hold
+  // leave App state as it is.
+  const hydrateWorkFromProfile = (data: ProfileData) => {
+    const work = getProfileWork(data);
+    if (work.trackerItems !== undefined) setTrackerItems(work.trackerItems);
+    if (work.translation !== undefined) setCurrentTranslation(work.translation);
+    if (work.packages !== undefined) setApplicationPackages(work.packages);
+    if (work.decisionHistory !== undefined) setDecisionHistory(work.decisionHistory);
+  };
+
   const handleCreateProfile = async (pin: string, addressedAs?: string): Promise<boolean> => {
     try {
       const created = await createProfile(pin);
@@ -270,8 +320,13 @@ export default function App() {
       profileKeyRef.current = created.key;
       profileSaltRef.current = created.saltB64;
       await persistProfile(created.key, created.saltB64, data);
+      // Slice 3 migration: work saved earlier in plaintext (before this
+      // profile existed) moves into the encrypted profile, and the
+      // plaintext copies are removed once the encrypted write lands.
+      await migrateLegacyWorkIntoProfile(created.key, created.saltB64, data);
       setProfile(data);
       setProfileExists(true);
+      hydrateWorkFromProfile(data);
       showToast('Profile saved on this device — locked with the PIN');
       return true;
     } catch {
@@ -284,10 +339,34 @@ export default function App() {
     if (!unlocked) return false;
     profileKeyRef.current = unlocked.key;
     profileSaltRef.current = unlocked.saltB64;
+    // Slice 3 migration, same as creation: any work set the profile
+    // does not yet hold is copied in from the legacy plaintext keys and
+    // the plaintext copies are removed (persist first, delete second).
+    await migrateLegacyWorkIntoProfile(unlocked.key, unlocked.saltB64, unlocked.profile);
     setProfile(unlocked.profile);
     setProfileExists(true);
+    hydrateWorkFromProfile(unlocked.profile);
     showToast('Profile unlocked');
     return true;
+  };
+
+  // Slice 3: mark a need addressed (or put it back) from the tailored
+  // home / profile view; the change re-saves, encrypted, as it happens.
+  const handleSetNeedStatus = (category: NeedCategory, status: 'active' | 'addressed') => {
+    if (!profile || !profileKeyRef.current) return;
+    const next = cloneProfile(profile);
+    if (setNeedStatus(next, category, status)) {
+      saveProfile(next);
+    }
+  };
+
+  const handleUpdateAddressedAs = (value: string | undefined) => {
+    if (!profile || !profileKeyRef.current) return;
+    const next = cloneProfile(profile);
+    next.preferences = { ...next.preferences };
+    if (value) next.preferences.addressedAs = value;
+    else delete next.preferences.addressedAs;
+    saveProfile(next);
   };
 
   // Cheap restart (spec §6): the stored ciphertext is deleted for good
@@ -494,7 +573,10 @@ export default function App() {
     // Existing wipe semantics, preserved exactly: the same four legacy
     // keys are removed and the same state is reset. Slice 2 adds one
     // thing, per spec §6 — the sealed profile ciphertext is destroyed
-    // too. A profile survives a lock, not a wipe.
+    // too. A profile survives a lock, not a wipe. Slice 3: the work
+    // sets migrated into the profile live inside that ciphertext, so
+    // destroying the profile destroys them with it; any legacy keys
+    // still present are removed by the same four removals above.
     try {
       localStorage.removeItem('rrr_last_translation');
       localStorage.removeItem('rrr_application_packages');
@@ -663,24 +745,43 @@ export default function App() {
           <>
             {/* Way back to the entry screen from the tool home / console.
                 The PageNavigationBar is hidden in 'unified' mode, so these
-                entry surfaces carry their own Home link. */}
+                entry surfaces carry their own Home link. With a profile
+                active, Home is the tailored home (Slice 3); without one,
+                it is the opening-question gate. */}
             <div className="max-w-3xl mx-auto w-full pb-3">
               <button
                 type="button"
-                onClick={() => setEntryView('gate')}
+                onClick={() => setEntryView(profile ? 'toolhome' : 'gate')}
                 className="inline-flex items-center min-h-[44px] px-2 text-sm text-[#F4EDE1]/85 underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors"
               >
                 ← Home
               </button>
             </div>
 
-            {entryView === 'toolhome' && (
-              <ToolHome
-                onNavigateMode={handleSelectMode}
-                onOpenConsole={() => setEntryView('console')}
-                onVoice={() => setEntryView('console')}
-              />
-            )}
+            {entryView === 'toolhome' &&
+              (profile ? (
+                <TailoredHome
+                  profile={profile}
+                  trackerItems={trackerItems}
+                  currentTranslation={currentTranslation}
+                  applicationPackages={applicationPackages}
+                  decisionHistory={decisionHistory}
+                  onNavigateMode={handleSelectMode}
+                  onOpenConsole={() => setEntryView('console')}
+                  onVoice={() => setEntryView('console')}
+                  onOpenVaultCategory={goToVault}
+                  onSetNeedStatus={handleSetNeedStatus}
+                  onAssessmentAnswered={handleAssessmentAnswered}
+                  onUpdateAddressedAs={handleUpdateAddressedAs}
+                  onLockProfile={handleLockProfile}
+                />
+              ) : (
+                <ToolHome
+                  onNavigateMode={handleSelectMode}
+                  onOpenConsole={() => setEntryView('console')}
+                  onVoice={() => setEntryView('console')}
+                />
+              ))}
 
             {entryView === 'console' && (
               <>

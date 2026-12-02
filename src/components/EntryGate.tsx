@@ -49,10 +49,10 @@ export type EntryRoute =
   | { kind: 'vault'; category: string }
   | { kind: 'mode'; mode: AppMode };
 
-type ChoiceId = TriageNeedCategory | 'work' | 'something_else';
+export type EntryChoiceId = TriageNeedCategory | 'work' | 'something_else';
 
-interface EntryChoice {
-  id: ChoiceId;
+export interface EntryChoice {
+  id: EntryChoiceId;
   label: string;
   icon: React.ReactNode;
   /** Triage urgency (lower wins). Mirrors NEED_PATTERN_SETS in needsTriage.ts; work = 6, something_else = handled separately. */
@@ -60,7 +60,9 @@ interface EntryChoice {
   route: EntryRoute;
 }
 
-const CHOICES: EntryChoice[] = [
+/** Exported for Slice 3: the tailored home's profile view re-runs this
+ *  same assessment to edit the stored answers. */
+export const ENTRY_CHOICES: EntryChoice[] = [
   {
     id: 'housing',
     label: 'A place to sleep',
@@ -161,10 +163,10 @@ export const EntryGate: React.FC<EntryGateProps> = ({
   onStartOverProfile,
   onProfileActive,
 }) => {
-  const [selected, setSelected] = useState<Set<ChoiceId>>(new Set());
+  const [selected, setSelected] = useState<Set<EntryChoiceId>>(new Set());
   const [gateView, setGateView] = useState<'gate' | 'create' | 'unlock'>('gate');
 
-  const toggle = (id: ChoiceId) => {
+  const toggle = (id: EntryChoiceId) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -176,8 +178,8 @@ export const EntryGate: React.FC<EntryGateProps> = ({
   const handleContinue = () => {
     // Slice 2: the tapped answers belong to the profile (active now, or
     // held as the seed for one created later in this visit).
-    onAssessmentAnswered?.(CHOICES.filter((c) => selected.has(c.id)).map((c) => c.id));
-    const picked = CHOICES.filter((c) => selected.has(c.id) && c.id !== 'something_else');
+    onAssessmentAnswered?.(ENTRY_CHOICES.filter((c) => selected.has(c.id)).map((c) => c.id));
+    const picked = ENTRY_CHOICES.filter((c) => selected.has(c.id) && c.id !== 'something_else');
     if (picked.length === 0) {
       // Only "Something else" (or somehow nothing routed): the advisor.
       onRoute({ kind: 'mode', mode: 'advisor' });
@@ -239,7 +241,7 @@ export const EntryGate: React.FC<EntryGateProps> = ({
 
       {/* Opening choices — large tap targets (≥56px), multi-select. */}
       <div className="mt-6 space-y-3" role="group" aria-label="What matters most right now?">
-        {CHOICES.map((choice) => {
+        {ENTRY_CHOICES.map((choice) => {
           const isPicked = selected.has(choice.id);
           return (
             <button
