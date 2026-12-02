@@ -124,6 +124,14 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
             <p className="text-xs text-[#F4EDE1]/70 leading-relaxed font-sans">
               Keep separate working drafts (e.g., a logistics application and a health care application) and switch between them here.
             </p>
+            {/* Session fix: onLockProfile is present only while a profile
+                is active, which is exactly when this list is the
+                profile's own snapshot list rather than the plain one. */}
+            {onLockProfile && (
+              <p className="text-xs text-[#C99A44]/90 leading-relaxed font-sans">
+                Profile unlocked: this list is the profile's own. Sessions saved here are stored inside the profile, scrambled and locked with the PIN — locking the profile keeps them inside it. Sessions saved before the profile existed are kept separate and show again once the profile is locked.
+              </p>
+            )}
           </div>
           <button
             onClick={onClose}

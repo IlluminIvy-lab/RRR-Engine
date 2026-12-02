@@ -4,6 +4,7 @@ import type {
   TranslationResult,
   FullApplicationPackage,
   DecisionHistoryEntry,
+  SavedSession,
 } from '../types';
 import { normalizePackage } from './provenance';
 import {
@@ -512,6 +513,12 @@ export function freshWorkState(): FreshWorkState {
   };
 }
 
+/** What a legacy plaintext persist effect writes: one of the four work
+ *  sets, or the session-snapshot list ('sessions', Slice 3 session
+ *  fix — the snapshot list has its own persist effect and its own
+ *  legacy key, so it gets its own gate token). */
+export type LegacyPersistTarget = ProfileWorkSet | 'sessions';
+
 /**
  * One-shot gate over the legacy plaintext persist effects.
  *
@@ -519,27 +526,45 @@ export function freshWorkState(): FreshWorkState {
  * (their `profile` dependency changes), with no profile active — left
  * alone, that run is the spill: it writes whatever the work state still
  * holds to the plaintext legacy keys. Locking arms the gate BEFORE the
- * state changes; each effect consumes its set's token in place of
+ * state changes; each effect consumes its target's token in place of
  * writing, exactly once. Every later run — the person's own post-lock
  * work in the no-profile state — finds no token and writes normally,
  * so post-lock session data persists as ordinary legacy data, exactly
  * as the brief requires. A gate that was never armed consumes nothing.
+ *
+ * The sessions effect is gated the same way (Slice 3 session fix): the
+ * lock also resets the visible snapshot list to the legacy list, and
+ * the lock transition itself must not write the sessions key at all —
+ * the key may not even exist, and a lock creates nothing.
  */
 export class LegacyPersistGate {
-  private armed = new Set<ProfileWorkSet>();
+  private armed = new Set<LegacyPersistTarget>();
 
-  /** Arm every work set. Called by the lock handler before it changes
-   *  any state, so the tokens are in place before the effects run. */
+  /** Arm every target — the four work sets and the sessions list.
+   *  Called by the lock handler before it changes any state, so the
+   *  tokens are in place before the effects run. */
   armAll(): void {
     for (const set of PROFILE_WORK_SETS) this.armed.add(set);
+    this.armed.add('sessions');
   }
 
-  /** True exactly once per armed set: this write is the lock-transition
-   *  write and must be skipped. Consumes the token either way it is
-   *  answered for an armed set; an unarmed set is never consumed. */
-  consume(set: ProfileWorkSet): boolean {
-    const wasArmed = this.armed.has(set);
-    this.armed.delete(set);
+  /** Arm only the sessions token. Called by the start-over handler:
+   *  deleting the profile also resets the visible snapshot list to the
+   *  legacy list, and that transition must not write the sessions key
+   *  either. The four work sets are deliberately NOT armed there —
+   *  start-over's effect on them is pre-existing behavior this fix
+   *  does not touch. */
+  armSessions(): void {
+    this.armed.add('sessions');
+  }
+
+  /** True exactly once per armed target: this write is the
+   *  lock-transition write and must be skipped. Consumes the token
+   *  either way it is answered for an armed target; an unarmed target
+   *  is never consumed. */
+  consume(target: LegacyPersistTarget): boolean {
+    const wasArmed = this.armed.has(target);
+    this.armed.delete(target);
     return wasArmed;
   }
 }
@@ -560,6 +585,79 @@ export function persistLegacyWorkSet(set: ProfileWorkSet, value: unknown): void 
       localStorage.setItem(LEGACY_WORK_KEYS[set], JSON.stringify(value));
     }
   } catch {}
+}
+
+/* ------------------------------------------------------------------ */
+/* Session snapshots (Slice 3 session fix) — spec §6                   */
+/*                                                                     */
+/* "Saved on this device" snapshots (SavedSession) snapshot the four   */
+/* work sets. Before this fix they lived ONLY in the plaintext legacy  */
+/* key rrr_saved_sessions, written unconditionally — so while a        */
+/* profile was unlocked, one tap on "Save session" wrote the sealed    */
+/* profile's work back out in readable form, through a different door  */
+/* than the one the lock fix closed.                                   */
+/*                                                                     */
+/* Now the store follows the mode:                                     */
+/*  - No profile active: snapshots live in the legacy plaintext key,   */
+/*    exactly as they always have (readLegacySessions is the read,     */
+/*    persistLegacySessions the one write).                            */
+/*  - Profile active: snapshots live inside the profile, at            */
+/*    work.sessions, encrypted at rest like everything else in the     */
+/*    profile (getProfileSessions / setProfileSessions). The legacy    */
+/*    key is never written while a profile is active, and the two      */
+/*    lists are never merged: the panel shows the profile's snapshots  */
+/*    only. Legacy snapshots stay in their key, untouched, and are     */
+/*    listed again once no profile is active. They are never loaded    */
+/*    into an unlocked profile either — while a profile is active      */
+/*    they are simply not presented, so no load path exists that       */
+/*    could carry readable snapshots into the sealed session and       */
+/*    re-save them out.                                                */
+/*                                                                     */
+/* Sessions are deliberately NOT a ProfileWorkSet: the four work sets  */
+/* migrate out of their legacy keys when a profile activates, but      */
+/* legacy snapshots must NOT migrate — the plaintext list is the       */
+/* no-profile mode's own list, and it stays where it is. The work      */
+/* section's index-signed schema absorbs the new `sessions` key        */
+/* without an envelope or version change, exactly as Slice 2's schema  */
+/* note established.                                                   */
+/* ------------------------------------------------------------------ */
+
+export const LEGACY_SESSIONS_KEY = 'rrr_saved_sessions';
+
+/** The legacy plaintext read for the snapshot list — the App state
+ *  initializer's pre-redesign behavior: the parsed array, or [] when
+ *  the key is absent or unparseable. */
+export function readLegacySessions(): SavedSession[] {
+  try {
+    const saved = localStorage.getItem(LEGACY_SESSIONS_KEY);
+    return saved ? (JSON.parse(saved) as SavedSession[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The legacy plaintext write for the snapshot list — exactly the
+ *  pre-redesign behavior with no profile active. App's persist effect
+ *  calls this and nothing else, so the write the smoke test exercises
+ *  is the write the app performs. */
+export function persistLegacySessions(sessions: SavedSession[]): void {
+  try {
+    localStorage.setItem(LEGACY_SESSIONS_KEY, JSON.stringify(sessions));
+  } catch {}
+}
+
+/** The profile's own snapshot list — [] until the first snapshot is
+ *  saved while the profile is active. */
+export function getProfileSessions(profile: ProfileData): SavedSession[] {
+  const sessions = profile.work?.sessions;
+  return Array.isArray(sessions) ? (sessions as SavedSession[]) : [];
+}
+
+/** Write the snapshot list into the profile (in memory; persist via
+ *  persistProfile). */
+export function setProfileSessions(profile: ProfileData, sessions: SavedSession[]): void {
+  if (!profile.work) profile.work = { schemaVersion: 1 };
+  profile.work.sessions = sessions;
 }
 
 /** Mark a need addressed (or hand it back to active) from the tailored

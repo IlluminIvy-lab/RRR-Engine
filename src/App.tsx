@@ -42,6 +42,10 @@ import {
   freshWorkState,
   persistLegacyWorkSet,
   LegacyPersistGate,
+  readLegacySessions,
+  persistLegacySessions,
+  getProfileSessions,
+  setProfileSessions,
 } from './utils/profile';
 import { wipeKey } from './utils/profileCrypto';
 import type { DetectedNeed, NeedCategory } from './utils/needsTriage';
@@ -173,14 +177,14 @@ export default function App() {
   });
 
   // 5. Saved Sessions Management (Change 6)
-  const [savedSessions, setSavedSessions] = useState<SavedSession[]>(() => {
-    try {
-      const saved = localStorage.getItem('rrr_saved_sessions');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Slice 3 session fix: this list follows the mode. With no profile
+  // active it is the legacy plaintext list (rrr_saved_sessions). While
+  // a profile is active it is the profile's own snapshot list
+  // (profile.work.sessions) — the two lists are never merged, and the
+  // profile's snapshots never touch the plaintext key. The mode-switch
+  // handlers (create / unlock / lock / start over / wipe) swap the
+  // list's contents as the mode changes.
+  const [savedSessions, setSavedSessions] = useState<SavedSession[]>(() => readLegacySessions());
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
   // Save changes to localStorage — ONLY while no profile is active.
@@ -245,11 +249,36 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, trackerItems, currentTranslation, applicationPackages, decisionHistory]);
 
+  // Session snapshots persist to the legacy plaintext key ONLY while
+  // no profile is active — the same rule as the four work sets above
+  // (Slice 3 session fix). While a profile is active, the sync effect
+  // below mirrors the list into profile.work.sessions instead, and
+  // rrr_saved_sessions is never written. The lock transition is gated
+  // exactly like the work sets: locking arms the gate (the 'sessions'
+  // token) before resetting the visible list to the legacy list, so
+  // the lock's own render skips its write — a lock creates nothing and
+  // rewrites nothing.
   useEffect(() => {
-    try {
-      localStorage.setItem('rrr_saved_sessions', JSON.stringify(savedSessions));
-    } catch {}
-  }, [savedSessions]);
+    if (profile) return;
+    if (legacyPersistGateRef.current.consume('sessions')) return;
+    persistLegacySessions(savedSessions);
+  }, [savedSessions, profile]);
+
+  // Slice 3 session-fix sync: while a profile is active, mirror the
+  // snapshot list into profile.work.sessions and re-encrypt, as it
+  // changes — the same save-as-it-happens rule as the work-sync effect
+  // above, and the same JSON comparison to keep profile-driven renders
+  // from re-saving in a loop.
+  useEffect(() => {
+    if (!profile || !profileKeyRef.current) return;
+    const held = getProfileSessions(profile);
+    if (JSON.stringify(held) === JSON.stringify(savedSessions)) return;
+    const next = cloneProfile(profile);
+    setProfileSessions(next, savedSessions);
+    saveProfile(next);
+    // saveProfile is redefined per render; the refs it reads are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, savedSessions]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -305,6 +334,12 @@ export default function App() {
       await migrateLegacyWorkIntoProfile(created.key, created.saltB64, data);
       setProfile(data);
       setProfileExists(true);
+      // Session fix: the visible snapshot list becomes the profile's
+      // own (empty at creation). The legacy plaintext list stays in
+      // its key, untouched, and is listed again in no-profile mode.
+      // Snapshots do NOT migrate — see utils/profile.
+      setSavedSessions(getProfileSessions(data));
+      setActiveSessionId(null);
       hydrateWorkFromProfile(data);
       showToast('Profile saved on this device — locked with the PIN');
       return true;
@@ -324,6 +359,11 @@ export default function App() {
     await migrateLegacyWorkIntoProfile(unlocked.key, unlocked.saltB64, unlocked.profile);
     setProfile(unlocked.profile);
     setProfileExists(true);
+    // Session fix: the visible snapshot list becomes the profile's
+    // own; the legacy plaintext list is not shown while a profile is
+    // active and stays untouched in its key.
+    setSavedSessions(getProfileSessions(unlocked.profile));
+    setActiveSessionId(null);
     hydrateWorkFromProfile(unlocked.profile);
     showToast('Profile unlocked');
     return true;
@@ -351,6 +391,12 @@ export default function App() {
   // Cheap restart (spec §6): the stored ciphertext is deleted for good
   // and the visit returns to the opening question / profile creation.
   const handleStartOverProfile = () => {
+    // Session fix: arm the sessions gate token before any state
+    // changes — deleting the profile also resets the visible snapshot
+    // list to the legacy list, and that transition must not write the
+    // sessions key (the profile's snapshots die with the ciphertext,
+    // never into the plaintext list).
+    legacyPersistGateRef.current.armSessions();
     deleteStoredProfile();
     wipeKey(profileKeyRef.current);
     profileKeyRef.current = null;
@@ -358,6 +404,8 @@ export default function App() {
     pendingAssessmentRef.current = null;
     setProfile(null);
     setProfileExists(false);
+    setSavedSessions(readLegacySessions());
+    setActiveSessionId(null);
     showToast('Saved profile deleted — a new one can start from the opening question');
   };
 
@@ -379,6 +427,15 @@ export default function App() {
     profileKeyRef.current = null;
     profileSaltRef.current = null;
     setProfile(null);
+    // Session fix: the visible snapshot list returns to the legacy
+    // plaintext list, read back from its untouched key. The profile's
+    // snapshots stay inside the ciphertext — nothing about them
+    // appears in the plaintext list — and they are listed again on the
+    // next unlock. The gate's 'sessions' token (armed above, with the
+    // work sets) keeps this render's persist effect from writing the
+    // sessions key at all.
+    setSavedSessions(readLegacySessions());
+    setActiveSessionId(null);
     const fresh = freshWorkState();
     setCurrentTranslation(fresh.translation);
     setApplicationPackages(fresh.packages);
@@ -584,6 +641,15 @@ export default function App() {
     pendingAssessmentRef.current = null;
     setProfile(null);
     setProfileExists(false);
+    // Session fix: the profile's snapshots are destroyed with its
+    // ciphertext above. The visible list returns to the legacy
+    // plaintext list — the wipe has never removed the sessions key
+    // (pre-existing semantics: the four work keys and the profile go;
+    // the no-profile snapshot list stays).
+    if (profile) {
+      setSavedSessions(readLegacySessions());
+      setActiveSessionId(null);
+    }
     setCurrentTranslation(null);
     setApplicationPackages([]);
     setTrackerItems([]);
@@ -643,7 +709,10 @@ export default function App() {
       };
       setSavedSessions((prev) => [newSession, ...prev]);
       setActiveSessionId(newId);
-      showToast(`Session "${newSession.name}" saved to local storage`);
+      // Wording holds in both modes: with no profile the snapshot is in
+      // the device's plain store; with a profile active it is inside
+      // the sealed profile (session fix).
+      showToast(`Session "${newSession.name}" saved on this device`);
     }
   };
 
