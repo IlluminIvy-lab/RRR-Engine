@@ -38,6 +38,10 @@ import {
   setProfileWork,
   migrateLegacyWorkIntoProfile,
   setNeedStatus,
+  freshTrackerItems,
+  freshWorkState,
+  persistLegacyWorkSet,
+  LegacyPersistGate,
 } from './utils/profile';
 import { wipeKey } from './utils/profileCrypto';
 import type { DetectedNeed, NeedCategory } from './utils/needsTriage';
@@ -66,6 +70,11 @@ export default function App() {
   const [profileExists, setProfileExists] = useState<boolean>(() => hasStoredProfile());
   const profileKeyRef = useRef<Uint8Array | null>(null);
   const profileSaltRef = useRef<string | null>(null);
+  // Slice 3 lock fix: the one-shot gate the lock handler arms so the
+  // legacy plaintext persist effects skip their lock-transition run
+  // instead of writing the profile's work state to the plaintext keys
+  // (see utils/profile — LegacyPersistGate).
+  const legacyPersistGateRef = useRef(new LegacyPersistGate());
   // Assessment answers tapped before any profile exists — held to seed
   // a profile created later in the same visit.
   const pendingAssessmentRef = useRef<string[] | null>(null);
@@ -147,39 +156,10 @@ export default function App() {
       if (saved) return JSON.parse(saved);
     } catch {}
 
-    // Default seeded tracker items
-    return [
-      {
-        id: 'track-seed-1',
-        company: 'Grady Health System',
-        role: 'Facilities Logistics Specialist',
-        stage: 'STAGE 1: RESEARCH & TARGETING',
-        corridor: 'Atlanta Metro',
-        notes: 'Reviewed Fair-Chance hiring policy. Verified Ban-the-Box and institutional background clearance guidelines.',
-        nextImmediateAction: 'Submit tailored resume via Grady Health careers portal and connect with facilities recruiter.',
-        fairChancePolicyNotes: 'Verified Second-Chance & Fair-Chance health system. Evaluates case-by-case.',
-        wageTarget: '$20 – $24/hr + Benefits',
-        priority: 'high',
-        dateAdded: new Date().toISOString(),
-        dateUpdated: new Date().toISOString(),
-        status: 'active',
-      },
-      {
-        id: 'track-seed-2',
-        company: 'IBEW Local 613 (Atlanta Electrical JATC)',
-        role: 'Inside Wireman Apprentice',
-        stage: 'STAGE 2: APPLICATION & OUTREACH',
-        corridor: 'Atlanta Metro',
-        notes: 'Earn-while-you-learn union apprenticeship. Zero tuition debt track.',
-        nextImmediateAction: 'Request high school algebra transcripts and deliver intake packet in person to Local 613 JATC.',
-        fairChancePolicyNotes: 'Union apprenticeship with open interview scoring. Values mechanical aptitude.',
-        wageTarget: '$18.50/hr start -> $36+/hr Journeyman scale',
-        priority: 'high',
-        dateAdded: new Date().toISOString(),
-        dateUpdated: new Date().toISOString(),
-        status: 'active',
-      },
-    ];
+    // Default seeded tracker items — shared with the lock reset via
+    // utils/profile, so a first visit and a post-lock visit start from
+    // the same fresh state by construction.
+    return freshTrackerItems();
   });
 
   // 4. Decision History (Mode 4)
@@ -207,37 +187,36 @@ export default function App() {
   // Slice 3: with a profile active, these four work sets live inside
   // the encrypted profile instead (see the work-sync effect below), and
   // the plaintext legacy keys stay absent. With no profile active, the
-  // legacy behavior is exactly what it was before the redesign.
+  // legacy behavior is exactly what it was before the redesign — each
+  // write goes through persistLegacyWorkSet, the one legacy write.
+  // Slice 3 lock fix: these effects re-run on the render that locks the
+  // profile (their `profile` dependency changes). The lock handler arms
+  // the persist gate before changing any state; an armed effect
+  // consumes its token and skips that one run, so the lock transition
+  // itself never writes to a legacy key. Later runs — the person's own
+  // post-lock work — write normally.
   useEffect(() => {
     if (profile) return;
-    try {
-      if (currentTranslation) {
-        localStorage.setItem('rrr_last_translation', JSON.stringify(currentTranslation));
-      } else {
-        localStorage.removeItem('rrr_last_translation');
-      }
-    } catch {}
+    if (legacyPersistGateRef.current.consume('translation')) return;
+    persistLegacyWorkSet('translation', currentTranslation);
   }, [currentTranslation, profile]);
 
   useEffect(() => {
     if (profile) return;
-    try {
-      localStorage.setItem('rrr_application_packages', JSON.stringify(applicationPackages));
-    } catch {}
+    if (legacyPersistGateRef.current.consume('packages')) return;
+    persistLegacyWorkSet('packages', applicationPackages);
   }, [applicationPackages, profile]);
 
   useEffect(() => {
     if (profile) return;
-    try {
-      localStorage.setItem('rrr_tracker_items', JSON.stringify(trackerItems));
-    } catch {}
+    if (legacyPersistGateRef.current.consume('trackerItems')) return;
+    persistLegacyWorkSet('trackerItems', trackerItems);
   }, [trackerItems, profile]);
 
   useEffect(() => {
     if (profile) return;
-    try {
-      localStorage.setItem('rrr_decision_history', JSON.stringify(decisionHistory));
-    } catch {}
+    if (legacyPersistGateRef.current.consume('decisionHistory')) return;
+    persistLegacyWorkSet('decisionHistory', decisionHistory);
   }, [decisionHistory, profile]);
 
   // Slice 3 work-sync: while a profile is active, mirror the four work
@@ -382,14 +361,29 @@ export default function App() {
     showToast('Saved profile deleted — a new one can start from the opening question');
   };
 
-  // Lock: back to the gate, in-memory key zeroed, plaintext dropped.
-  // The stored ciphertext survives a lock — unlocking asks for the PIN
-  // again. (The privacy wipe below is the one that destroys it.)
+  // Lock: back to the gate, in-memory key zeroed — and the profile is
+  // fully CLOSED (Slice 3 lock fix). The work state is reset to the
+  // fresh no-profile values, so nothing the profile held stays in App
+  // memory: the tools show their fresh states, and there is nothing
+  // migrated left for the legacy persist effects to write — on this
+  // render (the persist gate is armed before any state changes, and
+  // each effect skips its lock-transition run), on later interactions
+  // in the locked session, or on close/reopen while locked (the
+  // plaintext legacy keys simply do not exist to be read back). The
+  // stored ciphertext is untouched by a lock — unlocking with the PIN
+  // restores everything, work included. (The privacy wipe below is the
+  // one that destroys it.)
   const handleLockProfile = () => {
+    legacyPersistGateRef.current.armAll();
     wipeKey(profileKeyRef.current);
     profileKeyRef.current = null;
     profileSaltRef.current = null;
     setProfile(null);
+    const fresh = freshWorkState();
+    setCurrentTranslation(fresh.translation);
+    setApplicationPackages(fresh.packages);
+    setTrackerItems(fresh.trackerItems);
+    setDecisionHistory(fresh.decisionHistory);
     setCurrentMode('unified');
     setEntryView('gate');
     showToast('Profile locked — the saved profile stays on this device');

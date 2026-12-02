@@ -434,6 +434,134 @@ export async function migrateLegacyWorkIntoProfile(
   return result;
 }
 
+/* ------------------------------------------------------------------ */
+/* Lock support (Slice 3 lock fix)                                     */
+/*                                                                     */
+/* Locking must fully CLOSE the profile. Slice 2's lock dropped the    */
+/* key and the decrypted profile, but the tools' work state stayed in  */
+/* App memory — and the legacy plaintext persist effects, which run    */
+/* whenever no profile is active, then wrote that in-memory work back  */
+/* to the plaintext legacy keys. A lock followed by closing the page   */
+/* therefore re-created readable plaintext copies of work that had     */
+/* been migrated into the encrypted profile, on exactly the shared /   */
+/* borrowed device the sealed design exists for.                       */
+/*                                                                     */
+/* The fix has three shared pieces, so App and the smoke test run the  */
+/* same code: freshWorkState() (the exact no-profile work state a      */
+/* lock resets to), LegacyPersistGate (one-shot suppression of the     */
+/* persist effects' lock-transition run), and persistLegacyWorkSet()   */
+/* (the single legacy plaintext write for a work set).                 */
+/* ------------------------------------------------------------------ */
+
+/** The tracker items a first-ever visit starts with — the tracker's
+ *  fresh state when no saved key exists. One source of truth, shared
+ *  by App's state initializer and by the lock reset, so "fresh" means
+ *  the same thing in both places by construction. */
+export function freshTrackerItems(): TrackerItem[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'track-seed-1',
+      company: 'Grady Health System',
+      role: 'Facilities Logistics Specialist',
+      stage: 'STAGE 1: RESEARCH & TARGETING',
+      corridor: 'Atlanta Metro',
+      notes: 'Reviewed Fair-Chance hiring policy. Verified Ban-the-Box and institutional background clearance guidelines.',
+      nextImmediateAction: 'Submit tailored resume via Grady Health careers portal and connect with facilities recruiter.',
+      fairChancePolicyNotes: 'Verified Second-Chance & Fair-Chance health system. Evaluates case-by-case.',
+      wageTarget: '$20 – $24/hr + Benefits',
+      priority: 'high',
+      dateAdded: now,
+      dateUpdated: now,
+      status: 'active',
+    },
+    {
+      id: 'track-seed-2',
+      company: 'IBEW Local 613 (Atlanta Electrical JATC)',
+      role: 'Inside Wireman Apprentice',
+      stage: 'STAGE 2: APPLICATION & OUTREACH',
+      corridor: 'Atlanta Metro',
+      notes: 'Earn-while-you-learn union apprenticeship. Zero tuition debt track.',
+      nextImmediateAction: 'Request high school algebra transcripts and deliver intake packet in person to Local 613 JATC.',
+      fairChancePolicyNotes: 'Union apprenticeship with open interview scoring. Values mechanical aptitude.',
+      wageTarget: '$18.50/hr start -> $36+/hr Journeyman scale',
+      priority: 'high',
+      dateAdded: now,
+      dateUpdated: now,
+      status: 'active',
+    },
+  ];
+}
+
+/** The complete fresh work state: what the tools hold on a first-ever
+ *  visit with nothing saved, and what a lock resets App to. The field
+ *  names match ProfileWorkSet so state and storage code share them. */
+export interface FreshWorkState {
+  trackerItems: TrackerItem[];
+  translation: TranslationResult | null;
+  packages: FullApplicationPackage[];
+  decisionHistory: DecisionHistoryEntry[];
+}
+
+export function freshWorkState(): FreshWorkState {
+  return {
+    trackerItems: freshTrackerItems(),
+    translation: null,
+    packages: [],
+    decisionHistory: [],
+  };
+}
+
+/**
+ * One-shot gate over the legacy plaintext persist effects.
+ *
+ * The persist effects re-run on the very render that locks the profile
+ * (their `profile` dependency changes), with no profile active — left
+ * alone, that run is the spill: it writes whatever the work state still
+ * holds to the plaintext legacy keys. Locking arms the gate BEFORE the
+ * state changes; each effect consumes its set's token in place of
+ * writing, exactly once. Every later run — the person's own post-lock
+ * work in the no-profile state — finds no token and writes normally,
+ * so post-lock session data persists as ordinary legacy data, exactly
+ * as the brief requires. A gate that was never armed consumes nothing.
+ */
+export class LegacyPersistGate {
+  private armed = new Set<ProfileWorkSet>();
+
+  /** Arm every work set. Called by the lock handler before it changes
+   *  any state, so the tokens are in place before the effects run. */
+  armAll(): void {
+    for (const set of PROFILE_WORK_SETS) this.armed.add(set);
+  }
+
+  /** True exactly once per armed set: this write is the lock-transition
+   *  write and must be skipped. Consumes the token either way it is
+   *  answered for an armed set; an unarmed set is never consumed. */
+  consume(set: ProfileWorkSet): boolean {
+    const wasArmed = this.armed.has(set);
+    this.armed.delete(set);
+    return wasArmed;
+  }
+}
+
+/**
+ * The legacy plaintext write for one work set — exactly the behavior
+ * the tools have always had with no profile active: the translation
+ * key is REMOVED when there is no translation, and every other set is
+ * written as JSON (empty arrays included). App's persist effects call
+ * this and nothing else, so the write the smoke test exercises is the
+ * write the app performs.
+ */
+export function persistLegacyWorkSet(set: ProfileWorkSet, value: unknown): void {
+  try {
+    if (set === 'translation' && (value === null || value === undefined)) {
+      localStorage.removeItem(LEGACY_WORK_KEYS[set]);
+    } else {
+      localStorage.setItem(LEGACY_WORK_KEYS[set], JSON.stringify(value));
+    }
+  } catch {}
+}
+
 /** Mark a need addressed (or hand it back to active) from the tailored
  *  home or the profile view. Returns true when the profile changed. */
 export function setNeedStatus(
