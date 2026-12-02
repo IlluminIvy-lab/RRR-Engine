@@ -19,16 +19,23 @@ import {
 } from 'lucide-react';
 import { AppMode } from '../types';
 import type { NeedCategory as TriageNeedCategory } from '../utils/needsTriage';
+import { ProfileCreate, ProfileUnlock } from './ProfileGate';
 
 /**
- * Slice 1 of the redesign (spec: redesign-spec-2026-12-01.md §§2–3, 7).
+ * Slice 1 of the redesign (spec: redesign-spec-2026-12-01.md §§2–3, 7),
+ * with the Slice 2 profile flows (§§5–6) wired into the gate.
  *
  * The new first screen. State 1 (new visitor) only: wordmark + tagline,
  * the opening question as large tap choices, a one-tap skip to the tool
- * home, and the "unlock it" line for returning users. Nothing is saved in
- * this slice — the profile, its PIN, and the real unlock arrive in later
- * slices, so the unlock line opens a plain explanation, never a fake
- * unlock form.
+ * home, and the "unlock it" line for returning users.
+ *
+ * Slice 2: the gate also carries the profile doors. "Save a profile on
+ * this device" opens the create flow (ProfileGate — sealed statement,
+ * then a 4–6 digit PIN); when a profile exists on the device, "I have a
+ * profile — unlock it" opens the real PIN unlock instead of the Slice 1
+ * explanation note. All crypto and storage live in App via
+ * utils/profile — this component only collects the PIN and reports the
+ * assessment answers the person tapped.
  *
  * Routing follows the urgent-needs triage order in
  * src/utils/needsTriage.ts (housing 1, food 2, ID & documents 3,
@@ -124,11 +131,38 @@ interface EntryGateProps {
   onRoute: (route: EntryRoute) => void;
   onShowTools: () => void;
   onVoice: () => void;
+  /** Slice 2: a sealed profile exists in this device's storage. */
+  profileExists: boolean;
+  /** Slice 2: the assessment answers the person tapped, reported on
+   *  Continue — recorded into the active profile, or held to seed one
+   *  created later in the visit. */
+  onAssessmentAnswered?: (selectedChoiceIds: string[]) => void;
+  /** Slice 2: create + store a profile under this PIN (App seeds it
+   *  from the held assessment answers). Resolves true on success. */
+  onCreateProfile: (pin: string, addressedAs?: string) => Promise<boolean>;
+  /** Slice 2: unlock the stored profile with this PIN. Resolves true
+   *  on success; false means wrong PIN. */
+  onUnlockProfile: (pin: string) => Promise<boolean>;
+  /** Slice 2: wipe the stored profile ciphertext for good (start over). */
+  onStartOverProfile: () => void;
+  /** Slice 2: a profile just became active — App lands the person on
+   *  the tool home with the profile active underneath. */
+  onProfileActive: () => void;
 }
 
-export const EntryGate: React.FC<EntryGateProps> = ({ onRoute, onShowTools, onVoice }) => {
+export const EntryGate: React.FC<EntryGateProps> = ({
+  onRoute,
+  onShowTools,
+  onVoice,
+  profileExists,
+  onAssessmentAnswered,
+  onCreateProfile,
+  onUnlockProfile,
+  onStartOverProfile,
+  onProfileActive,
+}) => {
   const [selected, setSelected] = useState<Set<ChoiceId>>(new Set());
-  const [unlockNoteOpen, setUnlockNoteOpen] = useState(false);
+  const [gateView, setGateView] = useState<'gate' | 'create' | 'unlock'>('gate');
 
   const toggle = (id: ChoiceId) => {
     setSelected((prev) => {
@@ -140,6 +174,9 @@ export const EntryGate: React.FC<EntryGateProps> = ({ onRoute, onShowTools, onVo
   };
 
   const handleContinue = () => {
+    // Slice 2: the tapped answers belong to the profile (active now, or
+    // held as the seed for one created later in this visit).
+    onAssessmentAnswered?.(CHOICES.filter((c) => selected.has(c.id)).map((c) => c.id));
     const picked = CHOICES.filter((c) => selected.has(c.id) && c.id !== 'something_else');
     if (picked.length === 0) {
       // Only "Something else" (or somehow nothing routed): the advisor.
@@ -149,6 +186,36 @@ export const EntryGate: React.FC<EntryGateProps> = ({ onRoute, onShowTools, onVo
     picked.sort((a, b) => a.urgency - b.urgency);
     onRoute(picked[0].route);
   };
+
+  if (gateView === 'create') {
+    return (
+      <ProfileCreate
+        onCreate={async (pin, addressedAs) => {
+          const ok = await onCreateProfile(pin, addressedAs);
+          if (ok) onProfileActive();
+          return ok;
+        }}
+        onCancel={() => setGateView('gate')}
+      />
+    );
+  }
+
+  if (gateView === 'unlock') {
+    return (
+      <ProfileUnlock
+        onUnlock={async (pin) => {
+          const ok = await onUnlockProfile(pin);
+          if (ok) onProfileActive();
+          return ok;
+        }}
+        onStartOver={() => {
+          onStartOverProfile();
+          setGateView('gate');
+        }}
+        onCancel={() => setGateView('gate')}
+      />
+    );
+  }
 
   return (
     <div className="max-w-2xl mx-auto w-full">
@@ -226,26 +293,34 @@ export const EntryGate: React.FC<EntryGateProps> = ({ onRoute, onShowTools, onVo
         Just show me the tools
       </button>
 
-      {/* Returning-user line — on the front door, findable fast (decided
-          Dec 1, 2026). Profiles arrive in a later slice; this opens a
-          plain explanation and never pretends an unlock exists yet. */}
-      <div className="mt-6 text-center">
-        <button
-          type="button"
-          onClick={() => setUnlockNoteOpen((open) => !open)}
-          aria-expanded={unlockNoteOpen}
-          className="inline-flex items-center gap-2 min-h-[44px] px-3 text-sm text-[#F4EDE1]/70 hover:text-[#F4EDE1] transition-colors"
-        >
-          <KeyRound className="w-4 h-4 text-[#C99A44]" />
-          <span className="underline decoration-[#C99A44]/50 underline-offset-4">
-            I have a profile — unlock it
-          </span>
-        </button>
-        {unlockNoteOpen && (
-          <p className="mt-2 text-sm text-[#F4EDE1]/70 leading-relaxed max-w-md mx-auto">
-            Profiles are coming with the next build. Nothing is saved yet, so there is
-            nothing to unlock today — everything here works without one.
-          </p>
+      {/* Profile doors (Slice 2) — on the front door, findable fast
+          (decided Dec 1, 2026). With no profile on this device, the
+          door is creating one; with one stored, the door is the real
+          PIN unlock. Everything on this screen also works with no
+          profile at all — a profile is a door, not a gate. */}
+      <div className="mt-6 text-center space-y-1">
+        {profileExists ? (
+          <button
+            type="button"
+            onClick={() => setGateView('unlock')}
+            className="inline-flex items-center gap-2 min-h-[44px] px-3 text-sm text-[#F4EDE1]/70 hover:text-[#F4EDE1] transition-colors"
+          >
+            <KeyRound className="w-4 h-4 text-[#C99A44]" />
+            <span className="underline decoration-[#C99A44]/50 underline-offset-4">
+              I have a profile — unlock it
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setGateView('create')}
+            className="inline-flex items-center gap-2 min-h-[44px] px-3 text-sm text-[#F4EDE1]/70 hover:text-[#F4EDE1] transition-colors"
+          >
+            <KeyRound className="w-4 h-4 text-[#C99A44]" />
+            <span className="underline decoration-[#C99A44]/50 underline-offset-4">
+              Save a profile on this device
+            </span>
+          </button>
         )}
       </div>
 

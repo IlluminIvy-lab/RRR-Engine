@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Header } from './components/Header';
 import { CapabilityTranslatorView } from './components/CapabilityTranslatorView';
 import { ResumeBuilderView } from './components/ResumeBuilderView';
@@ -23,6 +23,19 @@ import {
 } from './types';
 import { translateCapabilityOffline, generateFullPackageOffline } from './utils/offlineEngine';
 import { normalizePackage } from './utils/provenance';
+import {
+  ProfileData,
+  hasStoredProfile,
+  createProfile,
+  unlockProfile,
+  persistProfile,
+  deleteStoredProfile,
+  applyAssessmentAnswers,
+  mergeDetectedNeeds,
+  profileNeedsAsDetected,
+} from './utils/profile';
+import { wipeKey } from './utils/profileCrypto';
+import type { DetectedNeed } from './utils/needsTriage';
 
 export default function App() {
   const [currentMode, setCurrentMode] = useState<AppMode>('unified');
@@ -36,6 +49,21 @@ export default function App() {
   // vaultMountKey forces a remount so the Vault opens on that category.
   const [vaultInitialCategory, setVaultInitialCategory] = useState<string>('All');
   const [vaultMountKey, setVaultMountKey] = useState(0);
+
+  // Redesign Slice 2 (spec §§5–6, on-device half): the sealed profile.
+  // `profile` is the decrypted profile, in memory only. The derived key
+  // and salt live in refs — never in state, never in storage. At rest
+  // the profile exists only as ciphertext (utils/profile). Locking
+  // zeroes the key and drops the plaintext; the ciphertext survives a
+  // lock. The privacy wipe destroys the ciphertext too (see
+  // handleWipeSession).
+  const [profile, setProfile] = useState<ProfileData | null>(null);
+  const [profileExists, setProfileExists] = useState<boolean>(() => hasStoredProfile());
+  const profileKeyRef = useRef<Uint8Array | null>(null);
+  const profileSaltRef = useRef<string | null>(null);
+  // Assessment answers tapped before any profile exists — held to seed
+  // a profile created later in the same visit.
+  const pendingAssessmentRef = useRef<string[] | null>(null);
 
   const goToVault = (category: string) => {
     setVaultInitialCategory(category);
@@ -210,6 +238,105 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  // --- Slice 2: profile session handlers -----------------------------
+  // Every mutation flows through saveProfile(), which updates the
+  // in-memory copy and re-encrypts it to storage in the same step — so
+  // a needs-state change is saved back, encrypted, as it happens.
+
+  const cloneProfile = (p: ProfileData): ProfileData => JSON.parse(JSON.stringify(p)) as ProfileData;
+
+  const saveProfile = (next: ProfileData) => {
+    setProfile(next);
+    const key = profileKeyRef.current;
+    const salt = profileSaltRef.current;
+    if (key && salt) {
+      void persistProfile(key, salt, next);
+    }
+  };
+
+  const handleCreateProfile = async (pin: string, addressedAs?: string): Promise<boolean> => {
+    try {
+      const created = await createProfile(pin);
+      let data = created.profile;
+      if (pendingAssessmentRef.current) {
+        const seeded = cloneProfile(data);
+        applyAssessmentAnswers(seeded, pendingAssessmentRef.current);
+        data = seeded;
+        pendingAssessmentRef.current = null;
+      }
+      if (addressedAs) {
+        data = { ...data, preferences: { ...data.preferences, addressedAs } };
+      }
+      profileKeyRef.current = created.key;
+      profileSaltRef.current = created.saltB64;
+      await persistProfile(created.key, created.saltB64, data);
+      setProfile(data);
+      setProfileExists(true);
+      showToast('Profile saved on this device — locked with the PIN');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleUnlockProfile = async (pin: string): Promise<boolean> => {
+    const unlocked = await unlockProfile(pin);
+    if (!unlocked) return false;
+    profileKeyRef.current = unlocked.key;
+    profileSaltRef.current = unlocked.saltB64;
+    setProfile(unlocked.profile);
+    setProfileExists(true);
+    showToast('Profile unlocked');
+    return true;
+  };
+
+  // Cheap restart (spec §6): the stored ciphertext is deleted for good
+  // and the visit returns to the opening question / profile creation.
+  const handleStartOverProfile = () => {
+    deleteStoredProfile();
+    wipeKey(profileKeyRef.current);
+    profileKeyRef.current = null;
+    profileSaltRef.current = null;
+    pendingAssessmentRef.current = null;
+    setProfile(null);
+    setProfileExists(false);
+    showToast('Saved profile deleted — a new one can start from the opening question');
+  };
+
+  // Lock: back to the gate, in-memory key zeroed, plaintext dropped.
+  // The stored ciphertext survives a lock — unlocking asks for the PIN
+  // again. (The privacy wipe below is the one that destroys it.)
+  const handleLockProfile = () => {
+    wipeKey(profileKeyRef.current);
+    profileKeyRef.current = null;
+    profileSaltRef.current = null;
+    setProfile(null);
+    setCurrentMode('unified');
+    setEntryView('gate');
+    showToast('Profile locked — the saved profile stays on this device');
+  };
+
+  const handleAssessmentAnswered = (selectedChoiceIds: string[]) => {
+    if (profile && profileKeyRef.current) {
+      const next = cloneProfile(profile);
+      if (applyAssessmentAnswers(next, selectedChoiceIds)) {
+        saveProfile(next);
+      }
+    } else {
+      pendingAssessmentRef.current = selectedChoiceIds;
+    }
+  };
+
+  // Triage detections from the console / advisor, merged into the
+  // persisted needs state and saved back (encrypted) as they happen.
+  const handleNeedsDetected = (detected: DetectedNeed[]) => {
+    if (!profile || !profileKeyRef.current || detected.length === 0) return;
+    const next = cloneProfile(profile);
+    if (mergeDetectedNeeds(next, detected)) {
+      saveProfile(next);
+    }
+  };
+
   // Mode 1: Translate capability
   const handleTranslate = async (experienceText: string): Promise<TranslationResult | null> => {
     setIsLoading(true);
@@ -364,12 +491,23 @@ export default function App() {
   };
 
   const handleWipeSession = () => {
+    // Existing wipe semantics, preserved exactly: the same four legacy
+    // keys are removed and the same state is reset. Slice 2 adds one
+    // thing, per spec §6 — the sealed profile ciphertext is destroyed
+    // too. A profile survives a lock, not a wipe.
     try {
       localStorage.removeItem('rrr_last_translation');
       localStorage.removeItem('rrr_application_packages');
       localStorage.removeItem('rrr_tracker_items');
       localStorage.removeItem('rrr_decision_history');
     } catch {}
+    deleteStoredProfile();
+    wipeKey(profileKeyRef.current);
+    profileKeyRef.current = null;
+    profileSaltRef.current = null;
+    pendingAssessmentRef.current = null;
+    setProfile(null);
+    setProfileExists(false);
     setCurrentTranslation(null);
     setApplicationPackages([]);
     setTrackerItems([]);
@@ -512,6 +650,12 @@ export default function App() {
             onRoute={handleEntryRoute}
             onShowTools={() => setEntryView('toolhome')}
             onVoice={() => setEntryView('console')}
+            profileExists={profileExists}
+            onAssessmentAnswered={handleAssessmentAnswered}
+            onCreateProfile={handleCreateProfile}
+            onUnlockProfile={handleUnlockProfile}
+            onStartOverProfile={handleStartOverProfile}
+            onProfileActive={() => setEntryView('toolhome')}
           />
         )}
 
@@ -547,6 +691,7 @@ export default function App() {
                   onAddItemToTracker={handleAddTrackerItem}
                   isLoading={isLoading}
                   onNavigateMode={handleSelectMode}
+                  onNeedsDetected={profile ? handleNeedsDetected : undefined}
                 />
 
                 {/* Secondary actions — small text links at the bottom of the console
@@ -575,6 +720,18 @@ export default function App() {
                   >
                     Share
                   </button>
+                  {profile && (
+                    <>
+                      <span aria-hidden="true" className="text-[#C99A44]">·</span>
+                      <button
+                        type="button"
+                        onClick={handleLockProfile}
+                        className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                      >
+                        Lock profile
+                      </button>
+                    </>
+                  )}
                 </div>
               </>
             )}
@@ -651,6 +808,8 @@ export default function App() {
             trackerItems={trackerItems}
             decisionHistory={decisionHistory}
             onNavigateMode={handleSelectMode}
+            profileNeeds={profile ? profileNeedsAsDetected(profile) : undefined}
+            onNeedsDetected={profile ? handleNeedsDetected : undefined}
           />
         )}
 
@@ -672,6 +831,7 @@ export default function App() {
         onRenameSession={handleRenameSession}
         onDuplicateSession={handleDuplicateSession}
         onWipeSession={handleWipeSession}
+        onLockProfile={profile ? handleLockProfile : undefined}
         currentTranslation={currentTranslation}
         applicationPackages={applicationPackages}
         trackerItems={trackerItems}

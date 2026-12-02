@@ -25,7 +25,7 @@ import {
 } from '../types';
 import { PromptTextarea } from './common/PromptTextarea';
 import ReactMarkdown from 'react-markdown';
-import { detectUrgentNeeds, mergeNeeds, formatNeedsForContext } from '../utils/needsTriage';
+import { detectUrgentNeeds, mergeNeeds, formatNeedsForContext, DetectedNeed } from '../utils/needsTriage';
 import { formatVaultListingsForContext, formatVaultListingsForDisplay } from '../utils/vaultContext';
 
 // Tailwind styling for markdown rendered inside advisor (assistant) messages,
@@ -71,6 +71,14 @@ interface AIAdvisorChatProps {
   decisionHistory: DecisionHistoryEntry[];
   onNavigateMode?: (mode: any) => void;
   isOffline?: boolean;
+  /** Slice 2: the active profile's persisted needs state (active needs
+   *  only, DetectedNeed shape). When present, the triage works FROM
+   *  this state — needs the person named at the opening question or in
+   *  an earlier visit are already known, not re-detected from scratch. */
+  profileNeeds?: DetectedNeed[];
+  /** Slice 2: fresh detections from the person's words, reported so App
+   *  can merge them into the profile and save them back, encrypted. */
+  onNeedsDetected?: (needs: DetectedNeed[]) => void;
 }
 
 const DEFAULT_SUGGESTED_QUESTIONS = [
@@ -88,6 +96,8 @@ export const AIAdvisorChat: React.FC<AIAdvisorChatProps> = ({
   decisionHistory,
   onNavigateMode,
   isOffline = false,
+  profileNeeds,
+  onNeedsDetected,
 }) => {
   const [messages, setMessages] = useState<AdvisorChatMessage[]>([
     {
@@ -115,12 +125,16 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
   // Urgent-needs triage (Design ruling, 2026-11-30): recomputed from the
   // participant's own words + everything they have said in this chat, on
   // every send — the picture stays current without anyone prompting it.
+  // Slice 2: when a profile is active, its persisted needs state is the
+  // base layer — those needs are already known (from the opening
+  // question or an earlier visit) and fresh detections merge on top.
   const collectNeeds = (extraText?: string) => {
     const texts: string[] = [];
     if (currentTranslation?.rawExperience) texts.push(currentTranslation.rawExperience);
     messages.filter((m) => m.sender === 'user').forEach((m) => texts.push(m.content));
     if (extraText) texts.push(extraText);
-    return mergeNeeds(...texts.map((t) => detectUrgentNeeds(t)));
+    const fresh = mergeNeeds(...texts.map((t) => detectUrgentNeeds(t)));
+    return profileNeeds ? mergeNeeds(profileNeeds, fresh) : fresh;
   };
 
   const buildSessionContextSummary = (extraText?: string) => {
@@ -184,6 +198,20 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
     setIsLoading(true);
 
     const sessionContext = buildSessionContextSummary(query);
+
+    // Slice 2: needs detected in the person's words are merged into the
+    // profile and saved back (encrypted) as they happen — App owns the
+    // merge and the write. Earlier messages were reported on their own
+    // sends; this send reports the standing experience text + this query.
+    if (onNeedsDetected) {
+      const fresh = mergeNeeds(
+        ...(currentTranslation?.rawExperience
+          ? [detectUrgentNeeds(currentTranslation.rawExperience)]
+          : []),
+        detectUrgentNeeds(query)
+      );
+      if (fresh.length > 0) onNeedsDetected(fresh);
+    }
 
     try {
       if (isOffline) {

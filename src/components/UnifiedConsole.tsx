@@ -31,7 +31,7 @@ import { generateFullPackageDocx } from '../utils/generateFullPackageDocx';
 import { generateFullPackagePdf } from '../utils/generateFullPackagePdf';
 import { printCapabilityTranslator } from '../utils/printCapabilityTranslator';
 import { PromptTextarea } from './common/PromptTextarea';
-import { detectUrgentNeeds, buildTriageMessage } from '../utils/needsTriage';
+import { detectUrgentNeeds, buildTriageMessage, DetectedNeed } from '../utils/needsTriage';
 
 interface ConsoleMessage {
   id: string;
@@ -62,6 +62,10 @@ interface UnifiedConsoleProps {
   onAddItemToTracker: (item: Omit<TrackerItem, 'id' | 'dateAdded' | 'dateUpdated'>) => void;
   isLoading: boolean;
   onNavigateMode: (mode: AppMode) => void;
+  /** Slice 2: urgent needs detected in the person's own words, reported
+   *  on every send so App can merge them into the active profile and
+   *  save them back, encrypted, as they happen. */
+  onNeedsDetected?: (needs: DetectedNeed[]) => void;
 }
 
 const ROLE_PRESETS = [
@@ -93,6 +97,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
   onGeneratePackage,
   isLoading,
   onNavigateMode,
+  onNeedsDetected,
 }) => {
   const [messages, setMessages] = useState<ConsoleMessage[]>([
     {
@@ -158,8 +163,15 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
     // ID, or transport crisis is never routed straight into employment
     // translation. Fires once per session; the work tools stay one
     // message away afterward.
+    // Slice 2: detection runs on EVERY send (not only the first) and is
+    // reported to App, which merges it into the active profile's needs
+    // state and saves it back, encrypted, as it happens. The triage
+    // message itself still shows only once per session.
+    const urgentNeeds = detectUrgentNeeds(textToSend);
+    if (urgentNeeds.length > 0 && onNeedsDetected) {
+      onNeedsDetected(urgentNeeds);
+    }
     if (!triageShownRef.current) {
-      const urgentNeeds = detectUrgentNeeds(textToSend);
       if (urgentNeeds.length > 0) {
         triageShownRef.current = true;
         const triageMsg: ConsoleMessage = {

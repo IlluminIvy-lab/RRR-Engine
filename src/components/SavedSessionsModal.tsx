@@ -15,7 +15,8 @@ import {
   CheckSquare,
   Compass,
   AlertCircle,
-  ShieldAlert
+  ShieldAlert,
+  Lock
 } from 'lucide-react';
 import { 
   SavedSession, 
@@ -37,6 +38,10 @@ interface SavedSessionsModalProps {
   onRenameSession: (sessionId: string, newName: string) => void;
   onDuplicateSession: (session: SavedSession) => void;
   onWipeSession?: () => void;
+  /** Slice 2: present only while a profile is active. Locking returns
+   *  to the first screen and clears the in-memory key; the sealed
+   *  profile stays saved on this device (the wipe below destroys it). */
+  onLockProfile?: () => void;
   currentTranslation: TranslationResult | null;
   applicationPackages: FullApplicationPackage[];
   trackerItems: TrackerItem[];
@@ -55,6 +60,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
   onRenameSession,
   onDuplicateSession,
   onWipeSession,
+  onLockProfile,
   currentTranslation,
   applicationPackages,
   trackerItems,
@@ -355,6 +361,27 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
           )}
         </div>
 
+        {/* Lock profile (Slice 2) — sits directly above the wipe so the
+            difference is plain: lock keeps the sealed profile saved on
+            this device and asks for the PIN again; wipe destroys it. */}
+        {onLockProfile && (
+          <div className="pt-3 border-t border-[#2B2B2B]">
+            <button
+              id="lock-profile-btn"
+              type="button"
+              onClick={() => {
+                onLockProfile();
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#C99A44] hover:text-[#C99A44]/80 underline decoration-[#C99A44]/40 underline-offset-4 transition-colors py-1"
+              title="Lock profile: back to the first screen; the PIN is needed to open the profile again"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Lock profile (stays saved on this device)</span>
+            </button>
+          </div>
+        )}
+
         {/* Privacy Quick-Wipe — moved here from the old header shield button
             (2026-11-12). Same wipe, same two-step confirm; it now sits next to the
             local-storage disclosure it belongs with. */}
@@ -367,7 +394,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
                   <span>PRIVACY QUICK-WIPE</span>
                 </div>
                 <p className="text-xs text-[#F4EDE1] leading-relaxed font-sans">
-                  This will immediately purge all stored translations, generated resumes, active job applications, and decision histories from your browser's local storage for total privacy.
+                  This will immediately purge all stored translations, generated resumes, active job applications, and decision histories from your browser's local storage for total privacy. A sealed profile saved on this device is deleted too — a profile survives a lock, not a wipe.
                 </p>
                 <div className="flex items-center justify-end gap-2">
                   <button
