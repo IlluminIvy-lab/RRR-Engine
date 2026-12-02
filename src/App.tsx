@@ -328,17 +328,24 @@ export default function App() {
     showToast('Saved capability translation cleared');
   };
 
-  const handleWipeSession = () => {
+  const handleWipeSession = (includeSavedSessions = false) => {
     try {
       localStorage.removeItem('rrr_last_translation');
       localStorage.removeItem('rrr_application_packages');
       localStorage.removeItem('rrr_tracker_items');
       localStorage.removeItem('rrr_decision_history');
+      if (includeSavedSessions) {
+        localStorage.removeItem('rrr_saved_sessions');
+      }
     } catch {}
     setCurrentTranslation(null);
     setApplicationPackages([]);
     setTrackerItems([]);
     setDecisionHistory([]);
+    if (includeSavedSessions) {
+      setSavedSessions([]);
+      setActiveSessionId(null);
+    }
     setCurrentMode('unified');
     showToast('Privacy Quick-Wipe Complete: All local session data purged');
   };
@@ -602,7 +609,7 @@ export default function App() {
         onDeleteSession={handleDeleteSession}
         onRenameSession={handleRenameSession}
         onDuplicateSession={handleDuplicateSession}
-        onWipeSession={handleWipeSession}
+        onWipeSession={() => handleWipeSession(true)}
         currentTranslation={currentTranslation}
         applicationPackages={applicationPackages}
         trackerItems={trackerItems}

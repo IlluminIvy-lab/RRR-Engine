@@ -367,7 +367,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
                   <span>PRIVACY QUICK-WIPE</span>
                 </div>
                 <p className="text-xs text-[#F4EDE1] leading-relaxed font-sans">
-                  This will immediately purge all stored translations, generated resumes, active job applications, and decision histories from your browser's local storage for total privacy.
+                  This will immediately purge all stored translations, generated resumes, active job applications, decision histories, and saved sessions from your browser's local storage for total privacy.
                 </p>
                 <div className="flex items-center justify-end gap-2">
                   <button
