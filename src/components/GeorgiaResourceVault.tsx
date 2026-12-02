@@ -20,9 +20,15 @@ const telHref = (contact: string) => {
   return `tel:+1${national}`;
 };
 
-export const GeorgiaResourceVault: React.FC = () => {
+interface GeorgiaResourceVaultProps {
+  /** Category to open on. The entry screen's opening question routes to
+   *  the tapped need's Vault category; every other path uses 'All'. */
+  initialCategory?: string;
+}
+
+export const GeorgiaResourceVault: React.FC<GeorgiaResourceVaultProps> = ({ initialCategory = 'All' }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
   const [selectedCorridor, setSelectedCorridor] = useState<string>('All');
 
   const categories = [

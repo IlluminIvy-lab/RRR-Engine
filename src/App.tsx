@@ -10,6 +10,7 @@ import { ShareModal } from './components/ShareModal';
 import { PageNavigationBar } from './components/common/PageNavigationBar';
 import { SavedSessionsModal } from './components/SavedSessionsModal';
 import { AIAdvisorChat } from './components/AIAdvisorChat';
+import { EntryGate, ToolHome, EntryRoute } from './components/EntryGate';
 import { 
   AppMode, 
   TranslationResult, 
@@ -25,6 +26,40 @@ import { normalizePackage } from './utils/provenance';
 
 export default function App() {
   const [currentMode, setCurrentMode] = useState<AppMode>('unified');
+  // Redesign Slice 1 (spec §§2–3): the 'unified' first screen is now three
+  // entry surfaces — the opening-question gate, the baseline tool home,
+  // and the existing Unified Console behind them. Nothing is saved in
+  // this slice; the gate is shown on every fresh load.
+  const [entryView, setEntryView] = useState<'gate' | 'toolhome' | 'console'>('gate');
+  // Georgia Vault landing category: the gate's routing sets it to the
+  // tapped need's category; every other navigation path resets to 'All'.
+  // vaultMountKey forces a remount so the Vault opens on that category.
+  const [vaultInitialCategory, setVaultInitialCategory] = useState<string>('All');
+  const [vaultMountKey, setVaultMountKey] = useState(0);
+
+  const goToVault = (category: string) => {
+    setVaultInitialCategory(category);
+    setVaultMountKey((k) => k + 1);
+    setCurrentMode('georgia_vault');
+  };
+
+  // Navigation wrapper: any route into the Vault other than the gate's
+  // need routing opens it unfiltered, exactly as before Slice 1.
+  const handleSelectMode = (mode: AppMode) => {
+    if (mode === 'georgia_vault') {
+      goToVault('All');
+      return;
+    }
+    setCurrentMode(mode);
+  };
+
+  const handleEntryRoute = (route: EntryRoute) => {
+    if (route.kind === 'vault') {
+      goToVault(route.category);
+      return;
+    }
+    setCurrentMode(route.mode);
+  };
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isSavedSessionsOpen, setIsSavedSessionsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -340,6 +375,7 @@ export default function App() {
     setTrackerItems([]);
     setDecisionHistory([]);
     setCurrentMode('unified');
+    setEntryView('gate');
     showToast('Privacy Quick-Wipe Complete: All local session data purged');
   };
 
@@ -458,7 +494,7 @@ export default function App() {
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4">
           <PageNavigationBar
             currentMode={currentMode}
-            onSelectMode={(mode) => setCurrentMode(mode)}
+            onSelectMode={handleSelectMode}
             currentTranslation={currentTranslation}
             applicationPackages={applicationPackages}
             trackerItems={trackerItems}
@@ -471,44 +507,77 @@ export default function App() {
 
       {/* Main Workspace Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
-        {currentMode === 'unified' && (
-          <>
-            <UnifiedConsole
-              onTranslate={handleTranslate}
-              onTranslationReceived={handleTranslationReceived}
-              onGeneratePackage={handleGeneratePackage}
-              onAddItemToTracker={handleAddTrackerItem}
-              isLoading={isLoading}
-              onNavigateMode={(mode) => setCurrentMode(mode)}
-            />
+        {currentMode === 'unified' && entryView === 'gate' && (
+          <EntryGate
+            onRoute={handleEntryRoute}
+            onShowTools={() => setEntryView('toolhome')}
+            onVoice={() => setEntryView('console')}
+          />
+        )}
 
-            {/* Secondary actions — small text links at the bottom of the first screen,
-                not buttons (2026-11-12 spec). */}
-            <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-5 pb-1 text-xs text-[#F4EDE1]/70">
+        {currentMode === 'unified' && entryView !== 'gate' && (
+          <>
+            {/* Way back to the entry screen from the tool home / console.
+                The PageNavigationBar is hidden in 'unified' mode, so these
+                entry surfaces carry their own Home link. */}
+            <div className="max-w-3xl mx-auto w-full pb-3">
               <button
                 type="button"
-                onClick={() => setCurrentMode('advisor')}
-                className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                onClick={() => setEntryView('gate')}
+                className="inline-flex items-center min-h-[44px] px-2 text-sm text-[#F4EDE1]/85 underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors"
               >
-                AI Advisor
-              </button>
-              <span aria-hidden="true" className="text-[#C99A44]">·</span>
-              <button
-                type="button"
-                onClick={() => setIsSavedSessionsOpen(true)}
-                className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
-              >
-                Saved on this device
-              </button>
-              <span aria-hidden="true" className="text-[#C99A44]">·</span>
-              <button
-                type="button"
-                onClick={() => setIsShareModalOpen(true)}
-                className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
-              >
-                Share
+                ← Home
               </button>
             </div>
+
+            {entryView === 'toolhome' && (
+              <ToolHome
+                onNavigateMode={handleSelectMode}
+                onOpenConsole={() => setEntryView('console')}
+                onVoice={() => setEntryView('console')}
+              />
+            )}
+
+            {entryView === 'console' && (
+              <>
+                <UnifiedConsole
+                  onTranslate={handleTranslate}
+                  onTranslationReceived={handleTranslationReceived}
+                  onGeneratePackage={handleGeneratePackage}
+                  onAddItemToTracker={handleAddTrackerItem}
+                  isLoading={isLoading}
+                  onNavigateMode={handleSelectMode}
+                />
+
+                {/* Secondary actions — small text links at the bottom of the console
+                    screen, not buttons (2026-11-12 spec). */}
+                <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-5 pb-1 text-xs text-[#F4EDE1]/70">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentMode('advisor')}
+                    className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                  >
+                    AI Advisor
+                  </button>
+                  <span aria-hidden="true" className="text-[#C99A44]">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsSavedSessionsOpen(true)}
+                    className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                  >
+                    Saved on this device
+                  </button>
+                  <span aria-hidden="true" className="text-[#C99A44]">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsShareModalOpen(true)}
+                    className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                  >
+                    Share
+                  </button>
+                </div>
+              </>
+            )}
           </>
         )}
 
@@ -581,12 +650,12 @@ export default function App() {
             applicationPackages={applicationPackages}
             trackerItems={trackerItems}
             decisionHistory={decisionHistory}
-            onNavigateMode={(mode) => setCurrentMode(mode)}
+            onNavigateMode={handleSelectMode}
           />
         )}
 
         {currentMode === 'georgia_vault' && (
-          <GeorgiaResourceVault />
+          <GeorgiaResourceVault key={vaultMountKey} initialCategory={vaultInitialCategory} />
         )}
       </main>
 
