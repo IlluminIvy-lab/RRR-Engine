@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CloudUpload, KeyRound, Lock, Unlock, RefreshCw, AlertCircle, CheckCircle2, LogOut } from 'lucide-react';
+import { CloudUpload, KeyRound, Lock, Unlock, RefreshCw, AlertCircle, CheckCircle2, LogOut, LifeBuoy } from 'lucide-react';
 import {
   AppExportData,
   CloudProfile,
@@ -70,8 +70,14 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
   const [unlockCode, setUnlockCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [justCreatedCode, setJustCreatedCode] = useState<string | null>(null);
+  const [justCreated, setJustCreated] = useState<{ accessCode: string; recoveryCode: string | null } | null>(null);
   const [showUnlockForm, setShowUnlockForm] = useState(false);
+  const [showRecoverForm, setShowRecoverForm] = useState(false);
+  const [recoverCodeInput, setRecoverCodeInput] = useState('');
+  const [mustResetPin, setMustResetPin] = useState(false);
+  const [recoveredCodes, setRecoveredCodes] = useState<{ accessCode: string; recoveryCode: string } | null>(null);
+  const [newPin, setNewPin] = useState('');
+  const [newPinConfirm, setNewPinConfirm] = useState('');
 
   const unlocked = !!token;
 
@@ -93,7 +99,9 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     clearSession();
     setAccessCode(null);
     setLoaded(emptyLoaded());
-    setJustCreatedCode(null);
+    setJustCreated(null);
+    setMustResetPin(false);
+    setRecoveredCodes(null);
     try { localStorage.removeItem(LS_CODE_KEY); } catch {}
   };
 
@@ -118,6 +126,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     }
     if (!resp.ok) throw new Error('Could not load your profile. Please try again.');
     const data = await resp.json();
+    if (data.mustResetPin) setMustResetPin(true);
     applyProfile(data.profile || {}, data.updatedAt || null);
   };
 
@@ -165,7 +174,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.error || 'Could not create your profile.');
       storeSession(data.accessCode, data.token);
-      setJustCreatedCode(data.accessCode);
+      setJustCreated({ accessCode: data.accessCode, recoveryCode: data.recoveryCode || null });
       setCreatePin('');
       setPinConfirm('');
       await fetchProfile(data.token);
@@ -211,8 +220,79 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     }
   };
 
+  const handleRecover = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!recoverCodeInput.trim()) {
+      setError('Enter your recovery code.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const resp = await fetch(`${PROFILE_API}/profiles/recover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recoveryCode: recoverCodeInput }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || 'Recovery code not recognized.');
+      storeSession(data.accessCode, data.token);
+      setRecoverCodeInput('');
+      setShowRecoverForm(false);
+      setMustResetPin(true);
+      setRecoveredCodes({ accessCode: data.accessCode, recoveryCode: data.recoveryCode });
+      await fetchProfile(data.token);
+      showToast('Recovery worked — now set a new PIN');
+    } catch (err: any) {
+      setError(err.message || 'Recovery code not recognized.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSetNewPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!token) return;
+    if (!/^\d{4,6}$/.test(newPin)) {
+      setError('Choose a PIN of 4 to 6 digits. Six digits is stronger.');
+      return;
+    }
+    if (newPin !== newPinConfirm) {
+      setError('The two PINs do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const resp = await fetch(`${PROFILE_API}/profiles/me/pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ pin: newPin }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 401) {
+        clearSession();
+        setError('Your unlock session ended. Use your new recovery code to get back in.');
+        return;
+      }
+      if (!resp.ok) throw new Error(data.error || 'Could not set your new PIN.');
+      setMustResetPin(false);
+      setNewPin('');
+      setNewPinConfirm('');
+      showToast('New PIN set — your profile is fully open again');
+    } catch (err: any) {
+      setError(err.message || 'Could not set your new PIN.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSave = async () => {
     if (!token) return;
+    if (mustResetPin) {
+      setError('Set a new PIN first, then you can save.');
+      return;
+    }
     setError(null);
     setBusy(true);
     try {
@@ -247,6 +327,11 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         setError('Your unlock session ended. Unlock your profile again, then save.');
         return;
       }
+      if (resp.status === 403 && data.mustResetPin) {
+        setMustResetPin(true);
+        setError('Set a new PIN first, then you can save.');
+        return;
+      }
       if (!resp.ok) throw new Error(data.error || 'Could not save your profile.');
       setLoaded((prev) => ({ ...prev, answers, updatedAt: data.updatedAt || now }));
       showToast('Profile saved — it will be there on any device');
@@ -277,6 +362,8 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     }
     clearSession();
     setLoaded(emptyLoaded());
+    setMustResetPin(false);
+    setRecoveredCodes(null);
     showToast('Profile locked on this device');
   };
 
@@ -320,33 +407,43 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         </div>
       )}
 
-      {justCreatedCode && (
+      {justCreated && (
         <div className="p-3.5 rounded-xl bg-[#C99A44]/10 border border-[#C99A44]/60 space-y-2">
           <div className="flex items-center gap-2 text-[#C99A44] font-mono font-bold text-xs uppercase tracking-wider">
             <KeyRound className="w-4 h-4" />
-            <span>Your access code — write it down now</span>
+            <span>Your codes — write them down now</span>
           </div>
+          <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Access code</p>
           <div className="text-2xl font-mono font-bold tracking-[0.2em] text-[#F4EDE1] text-center py-1">
-            {justCreatedCode}
+            {justCreated.accessCode}
           </div>
+          {justCreated.recoveryCode && (
+            <>
+              <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Recovery code</p>
+              <div className="text-xl font-mono font-bold tracking-[0.15em] text-[#F4EDE1] text-center py-1">
+                {justCreated.recoveryCode}
+              </div>
+            </>
+          )}
           <p className="text-xs text-[#F4EDE1] leading-relaxed">
-            This code plus your PIN is the only way to open your profile — on this phone or any other.
-            If you lose the code or forget your PIN, you will not be able to open your profile. There is
-            no reset and no way to recover it. Keep the code somewhere safe, separate from your phone.
+            The access code plus your PIN opens your profile — on this phone or any other. If you lose the
+            access code or forget your PIN, the recovery code is the only way back in: it opens your profile
+            once, makes you set a new PIN, and is then replaced by a new recovery code. If the recovery code
+            is also lost, the profile cannot be opened. Keep both codes somewhere safe, separate from your phone.
           </p>
           <button
             type="button"
-            onClick={() => setJustCreatedCode(null)}
+            onClick={() => setJustCreated(null)}
             className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors"
           >
-            I wrote it down
+            I wrote them down
           </button>
         </div>
       )}
 
-      {!unlocked && !justCreatedCode && (
+      {!unlocked && !justCreated && (
         <div className="space-y-3">
-          {accessCode && !showUnlockForm ? (
+          {accessCode && !showUnlockForm && !showRecoverForm ? (
             <form onSubmit={handleUnlock} className="space-y-2">
               <p className="text-xs text-[#F4EDE1]/80">
                 Your profile on this device: <span className="font-mono font-bold text-[#F4EDE1]">{accessCode}</span>
@@ -382,7 +479,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                 </button>
               </div>
             </form>
-          ) : (
+          ) : !showRecoverForm ? (
             <>
               <form onSubmit={handleUnlock} className="space-y-2">
                 <div>
@@ -452,8 +549,9 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                     </div>
                   </div>
                   <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed">
-                    You will get an access code. The code plus this PIN opens your profile on any device.
-                    If you lose the code or forget the PIN, the profile cannot be opened — there is no reset.
+                    You will get an access code and a recovery code. The access code plus this PIN opens your
+                    profile on any device. If you lose the access code or forget the PIN, the recovery code is
+                    the only way back in — and if it is lost too, the profile cannot be opened.
                   </p>
                   <button
                     type="submit"
@@ -466,6 +564,54 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                 </form>
               </div>
             </>
+          ) : null}
+
+          {!showRecoverForm ? (
+            <button
+              type="button"
+              onClick={() => { setShowRecoverForm(true); setError(null); }}
+              className="inline-flex items-center gap-1.5 text-[11px] text-[#F4EDE1]/70 underline decoration-[#F4EDE1]/30 underline-offset-4 hover:text-[#F4EDE1]"
+            >
+              <LifeBuoy className="w-3.5 h-3.5" />
+              <span>Forgot your code or PIN? Use your recovery code</span>
+            </button>
+          ) : (
+            <form onSubmit={handleRecover} className="space-y-2 pt-2 border-t border-[#2F4A3E]/60">
+              <p className="text-xs font-semibold text-[#F4EDE1]">Get back in with your recovery code:</p>
+              <div>
+                <label className={labelCls} htmlFor="profile-recovery-code">Recovery code</label>
+                <input
+                  id="profile-recovery-code"
+                  type="text"
+                  autoComplete="off"
+                  value={recoverCodeInput}
+                  onChange={(e) => setRecoverCodeInput(e.target.value.toUpperCase())}
+                  placeholder="XXXX-XXXX-XXXX-XXXX"
+                  className={`${inputCls} font-mono tracking-widest`}
+                />
+              </div>
+              <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed">
+                The recovery code works once. It opens your profile, makes you set a new PIN, and is then
+                replaced by a new recovery code.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors disabled:opacity-50"
+                >
+                  <LifeBuoy className="w-3.5 h-3.5" />
+                  <span>{busy ? 'Checking…' : 'Recover my profile'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowRecoverForm(false); setError(null); }}
+                  className="text-[11px] text-[#F4EDE1]/60 underline decoration-[#F4EDE1]/30 underline-offset-4 hover:text-[#F4EDE1]"
+                >
+                  Back to unlock
+                </button>
+              </div>
+            </form>
           )}
         </div>
       )}
@@ -491,6 +637,79 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
               <span>Lock on this device</span>
             </button>
           </div>
+
+          {mustResetPin && (
+            <form onSubmit={handleSetNewPin} className="p-3.5 rounded-xl bg-[#C99A44]/10 border border-[#C99A44]/60 space-y-2">
+              <p className="text-xs font-semibold text-[#F4EDE1]">You got in with your recovery code. Set a new PIN to finish:</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className={labelCls} htmlFor="profile-pin-reset">New PIN</label>
+                  <input
+                    id="profile-pin-reset"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={newPin}
+                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="6 digits is stronger"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls} htmlFor="profile-pin-reset-confirm">Type it again</label>
+                  <input
+                    id="profile-pin-reset-confirm"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={newPinConfirm}
+                    onChange={(e) => setNewPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="Same PIN"
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors disabled:opacity-50"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{busy ? 'Setting…' : 'Set my new PIN'}</span>
+              </button>
+              <p className="text-[11px] text-[#F4EDE1]/70 leading-relaxed">
+                Until you set a new PIN, your profile can be read here but nothing new can be saved to it.
+              </p>
+            </form>
+          )}
+
+          {recoveredCodes && !mustResetPin && (
+            <div className="p-3.5 rounded-xl bg-[#C99A44]/10 border border-[#C99A44]/60 space-y-2">
+              <div className="flex items-center gap-2 text-[#C99A44] font-mono font-bold text-xs uppercase tracking-wider">
+                <KeyRound className="w-4 h-4" />
+                <span>Your codes changed — write them down now</span>
+              </div>
+              <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Access code</p>
+              <div className="text-2xl font-mono font-bold tracking-[0.2em] text-[#F4EDE1] text-center py-1">
+                {recoveredCodes.accessCode}
+              </div>
+              <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">New recovery code</p>
+              <div className="text-xl font-mono font-bold tracking-[0.15em] text-[#F4EDE1] text-center py-1">
+                {recoveredCodes.recoveryCode}
+              </div>
+              <p className="text-xs text-[#F4EDE1] leading-relaxed">
+                The recovery code you just used no longer works — this new one replaces it. Keep both codes
+                somewhere safe, separate from your phone.
+              </p>
+              <button
+                type="button"
+                onClick={() => setRecoveredCodes(null)}
+                className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors"
+              >
+                I wrote them down
+              </button>
+            </div>
+          )}
 
           <div>
             <label className={labelCls} htmlFor="profile-display-name">How should we address you? (optional)</label>
