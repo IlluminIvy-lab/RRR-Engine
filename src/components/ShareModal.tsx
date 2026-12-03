@@ -171,6 +171,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         {/* Modal Header */}
         <div className="px-5 py-4 border-b border-stone-800 flex items-center justify-between bg-stone-950/50">
           <div className="flex items-center gap-2.5">
+            <img src="/icon.svg" alt="RealReentryRegister emblem" className="w-8 h-8 rounded-lg border border-[#C99A44]/40 object-cover shrink-0" />
             <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
               <Share2 className="w-4 h-4" />
             </div>

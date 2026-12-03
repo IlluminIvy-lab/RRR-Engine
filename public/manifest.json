@@ -4,8 +4,8 @@
   "description": "Translates institutional experience into commercial standards and guides structured 30-day reentry across Georgia corridors.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0c0a09",
-  "theme_color": "#d97706",
+  "background_color": "#0B0F0E",
+  "theme_color": "#2F4A3E",
   "orientation": "portrait-primary",
   "icons": [
     {

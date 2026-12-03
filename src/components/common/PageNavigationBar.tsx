@@ -64,6 +64,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Progression Status Indicator */}
         <div className="flex items-center gap-2.5">
+          <img src="/icon.svg" alt="RealReentryRegister emblem" className="w-8 h-8 rounded-lg border border-[#C99A44]/40 object-cover shrink-0" />
           <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#C99A44]">
             {isCorePage ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#2F4A3E] text-[#F4EDE1] border border-[#C99A44]/40">

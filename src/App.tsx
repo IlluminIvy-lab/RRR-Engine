@@ -11,6 +11,7 @@ import { PageNavigationBar } from './components/common/PageNavigationBar';
 import { SavedSessionsModal } from './components/SavedSessionsModal';
 import { ProfileSyncPanel } from './components/ProfileSyncPanel';
 import { AIAdvisorChat } from './components/AIAdvisorChat';
+import { EntryGate, ToolHome, EntryRoute } from './components/EntryGate';
 import { 
   AppMode, 
   TranslationResult, 
@@ -26,6 +27,47 @@ import { normalizePackage } from './utils/provenance';
 
 export default function App() {
   const [currentMode, setCurrentMode] = useState<AppMode>('unified');
+  // Redesign (spec §§2–4): the 'unified' first screen is three entry
+  // surfaces — the opening-question gate (State 1, new visitor), the
+  // tool home (baseline on skip; tailored in State 2, when a profile
+  // is unlocked this session), and the existing Unified Console.
+  const hasProfileToken = () => {
+    try { return !!sessionStorage.getItem('rrr_profile_token'); } catch { return false; }
+  };
+  const hasProfileCode = () => {
+    try { return !!localStorage.getItem('rrr_profile_access_code'); } catch { return false; }
+  };
+  const [profileUnlocked, setProfileUnlocked] = useState<boolean>(() => hasProfileToken());
+  const [entryView, setEntryView] = useState<'gate' | 'toolhome' | 'console'>(() => (hasProfileToken() ? 'toolhome' : 'gate'));
+  // Georgia Vault landing category: the gate's routing sets it to the
+  // tapped need's category; every other navigation path resets to 'All'.
+  // vaultMountKey forces a remount so the Vault opens on that category.
+  const [vaultInitialCategory, setVaultInitialCategory] = useState<string>('All');
+  const [vaultMountKey, setVaultMountKey] = useState(0);
+
+  const goToVault = (category: string) => {
+    setVaultInitialCategory(category);
+    setVaultMountKey((k) => k + 1);
+    setCurrentMode('georgia_vault');
+  };
+
+  // Navigation wrapper: any route into the Vault other than the gate's
+  // need routing opens it unfiltered, exactly as before Slice 1.
+  const handleSelectMode = (mode: AppMode) => {
+    if (mode === 'georgia_vault') {
+      goToVault('All');
+      return;
+    }
+    setCurrentMode(mode);
+  };
+
+  const handleEntryRoute = (route: EntryRoute) => {
+    if (route.kind === 'vault') {
+      goToVault(route.category);
+      return;
+    }
+    setCurrentMode(route.mode);
+  };
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isSavedSessionsOpen, setIsSavedSessionsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -348,6 +390,7 @@ export default function App() {
       setActiveSessionId(null);
     }
     setCurrentMode('unified');
+    setEntryView('gate');
     showToast('Privacy Quick-Wipe Complete: All local session data purged');
   };
 
@@ -452,8 +495,56 @@ export default function App() {
 
   const activePackage = applicationPackages[0] || null;
 
+  // State 2 tailored home (spec §4), built from state this App already
+  // owns: the urgent card is the highest-priority open tracker item;
+  // work in progress is anything started and resumable in one tap.
+  const urgentTrackerItem =
+    trackerItems.find((i) => i.status === 'active' && i.priority === 'high') ||
+    trackerItems.find((i) => i.status === 'active') ||
+    null;
+  const tailoredHome = profileUnlocked
+    ? {
+        urgentLabel: urgentTrackerItem
+          ? `${urgentTrackerItem.role} — ${urgentTrackerItem.company}. Next: ${urgentTrackerItem.nextImmediateAction}`
+          : null,
+        urgentAction: urgentTrackerItem ? () => handleSelectMode('tracker') : null,
+        inProgress: [
+          ...(currentTranslation
+            ? [{
+                label: 'Capability translation',
+                detail: currentTranslation.commercialTitle || 'Translation in progress — tap to reopen.',
+                action: () => handleSelectMode('translator'),
+              }]
+            : []),
+          ...(activePackage
+            ? [{
+                label: 'Resume and cover letter package',
+                detail: 'Application package in progress — tap to reopen.',
+                action: () => handleSelectMode('resume_builder'),
+              }]
+            : []),
+          ...(trackerItems.length > 0
+            ? [{
+                label: 'Application tracker',
+                detail: `${trackerItems.length} target${trackerItems.length === 1 ? '' : 's'} on the board — tap to reopen.`,
+                action: () => handleSelectMode('tracker'),
+              }]
+            : []),
+        ],
+        onOpenProfile: () => setIsSavedSessionsOpen(true),
+      }
+    : null;
+
   return (
-    <div className="min-h-screen bg-[#0B0F0E] text-[#F4EDE1] flex flex-col font-sans selection:bg-[#C99A44] selection:text-[#0B0F0E]">
+    <div className="relative min-h-screen bg-[#0B0F0E] text-[#F4EDE1] flex flex-col font-sans selection:bg-[#C99A44] selection:text-[#0B0F0E]">
+      {/* The Gold Path (design mix, Dec 2, 2026 — app-wide): one long
+          gold line down the left side of every screen, with node dots.
+          Purely decorative; content keeps its normal padding. */}
+      <div aria-hidden="true" className="fixed inset-y-0 left-[5px] sm:left-[9px] w-px bg-[#C99A44]/35 z-30 pointer-events-none">
+        <span className="absolute left-1/2 -translate-x-1/2 top-[18%] w-[5px] h-[5px] rounded-full bg-[#C99A44]" />
+        <span className="absolute left-1/2 -translate-x-1/2 top-[50%] w-[5px] h-[5px] rounded-full bg-[#C99A44]" />
+        <span className="absolute left-1/2 -translate-x-1/2 top-[82%] w-[5px] h-[5px] rounded-full bg-[#C99A44]" />
+      </div>
       {/* Header Bar — slim brand-only header (2026-11-12 first-screen simplification) */}
       <Header isOffline={isOffline} />
 
@@ -466,7 +557,7 @@ export default function App() {
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4">
           <PageNavigationBar
             currentMode={currentMode}
-            onSelectMode={(mode) => setCurrentMode(mode)}
+            onSelectMode={handleSelectMode}
             currentTranslation={currentTranslation}
             applicationPackages={applicationPackages}
             trackerItems={trackerItems}
@@ -479,44 +570,80 @@ export default function App() {
 
       {/* Main Workspace Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
-        {currentMode === 'unified' && (
-          <>
-            <UnifiedConsole
-              onTranslate={handleTranslate}
-              onTranslationReceived={handleTranslationReceived}
-              onGeneratePackage={handleGeneratePackage}
-              onAddItemToTracker={handleAddTrackerItem}
-              isLoading={isLoading}
-              onNavigateMode={(mode) => setCurrentMode(mode)}
-            />
+        {currentMode === 'unified' && entryView === 'gate' && (
+          <EntryGate
+            onRoute={handleEntryRoute}
+            onShowTools={() => setEntryView('toolhome')}
+            onVoice={() => setEntryView('console')}
+            onUnlock={() => setIsSavedSessionsOpen(true)}
+            hasProfileOnDevice={hasProfileCode()}
+          />
+        )}
 
-            {/* Secondary actions — small text links at the bottom of the first screen,
-                not buttons (2026-11-12 spec). */}
-            <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-5 pb-1 text-xs text-[#F4EDE1]/70">
+        {currentMode === 'unified' && entryView !== 'gate' && (
+          <>
+            {/* Way back to the entry screen from the tool home / console.
+                The PageNavigationBar is hidden in 'unified' mode, so these
+                entry surfaces carry their own Home link. */}
+            <div className="max-w-3xl mx-auto w-full pb-3">
               <button
                 type="button"
-                onClick={() => setCurrentMode('advisor')}
-                className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                onClick={() => setEntryView('gate')}
+                className="inline-flex items-center min-h-[44px] px-2 text-sm text-[#F4EDE1]/85 underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors"
               >
-                AI Advisor
-              </button>
-              <span aria-hidden="true" className="text-[#C99A44]">·</span>
-              <button
-                type="button"
-                onClick={() => setIsSavedSessionsOpen(true)}
-                className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
-              >
-                Saved on this device
-              </button>
-              <span aria-hidden="true" className="text-[#C99A44]">·</span>
-              <button
-                type="button"
-                onClick={() => setIsShareModalOpen(true)}
-                className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
-              >
-                Share
+                ← Home
               </button>
             </div>
+
+            {entryView === 'toolhome' && (
+              <ToolHome
+                onNavigateMode={handleSelectMode}
+                onOpenConsole={() => setEntryView('console')}
+                onVoice={() => setEntryView('console')}
+                tailored={tailoredHome}
+              />
+            )}
+
+            {entryView === 'console' && (
+              <>
+                <UnifiedConsole
+                  onTranslate={handleTranslate}
+                  onTranslationReceived={handleTranslationReceived}
+                  onGeneratePackage={handleGeneratePackage}
+                  onAddItemToTracker={handleAddTrackerItem}
+                  isLoading={isLoading}
+                  onNavigateMode={handleSelectMode}
+                />
+
+                {/* Secondary actions — small text links at the bottom of the console
+                    screen, not buttons (2026-11-12 spec). */}
+                <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-5 pb-1 text-xs text-[#F4EDE1]/70">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentMode('advisor')}
+                    className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                  >
+                    AI Advisor
+                  </button>
+                  <span aria-hidden="true" className="text-[#C99A44]">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsSavedSessionsOpen(true)}
+                    className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                  >
+                    Saved on this device
+                  </button>
+                  <span aria-hidden="true" className="text-[#C99A44]">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsShareModalOpen(true)}
+                    className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors py-1"
+                  >
+                    Share
+                  </button>
+                </div>
+              </>
+            )}
           </>
         )}
 
@@ -589,19 +716,30 @@ export default function App() {
             applicationPackages={applicationPackages}
             trackerItems={trackerItems}
             decisionHistory={decisionHistory}
-            onNavigateMode={(mode) => setCurrentMode(mode)}
+            onNavigateMode={handleSelectMode}
           />
         )}
 
         {currentMode === 'georgia_vault' && (
-          <GeorgiaResourceVault />
+          <GeorgiaResourceVault key={vaultMountKey} initialCategory={vaultInitialCategory} />
         )}
       </main>
 
       {/* Saved Sessions Snapshots Modal (Change 6) */}
       <SavedSessionsModal
         isOpen={isSavedSessionsOpen}
-        onClose={() => setIsSavedSessionsOpen(false)}
+        onClose={() => {
+          setIsSavedSessionsOpen(false);
+          // If a profile was unlocked inside the panel, the first
+          // screen becomes the tailored home (State 2, spec §2).
+          if (hasProfileToken()) {
+            setProfileUnlocked(true);
+            setCurrentMode('unified');
+            setEntryView('toolhome');
+          } else {
+            setProfileUnlocked(false);
+          }
+        }}
         savedSessions={savedSessions}
         activeSessionId={activeSessionId}
         onSaveCurrentSession={handleSaveCurrentSession}

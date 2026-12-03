@@ -291,6 +291,7 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
+              <img src="/icon.svg" alt="RealReentryRegister emblem" className="w-9 h-9 rounded-lg border border-[#C99A44]/40 object-cover shrink-0" />
               <span className="px-2 py-0.5 rounded text-xs font-mono font-semibold bg-sky-500/15 text-sky-400 border border-sky-500/30 flex items-center gap-1">
                 <Bot className="w-3.5 h-3.5" />
                 <span>STANDALONE ADVISOR</span>

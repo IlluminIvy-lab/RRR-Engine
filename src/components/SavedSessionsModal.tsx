@@ -109,6 +109,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
         <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#2B2B2B]">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
+              <img src="/icon.svg" alt="RealReentryRegister emblem" className="w-9 h-9 rounded-lg border border-[#C99A44]/40 object-cover shrink-0" />
               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#C99A44]/15 text-[#C99A44] border border-[#C99A44]/30">
                 LOCAL SESSION VAULT
               </span>

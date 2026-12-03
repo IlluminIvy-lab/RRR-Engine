@@ -14,19 +14,25 @@ export const Header: React.FC<HeaderProps> = ({ isOffline = false }) => {
             first screen's plain-language task cards, and the privacy wipe lives in the
             "Saved on this device" panel, next to the local-storage disclosure. */}
         <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#2F4A3E] border border-[#C99A44]/40 flex items-center justify-center shrink-0 shadow-md overflow-hidden p-1.5">
+          <div className="w-11 h-11 rounded-xl border border-[#C99A44]/40 flex items-center justify-center shrink-0 shadow-md overflow-hidden">
             <img
               src="/icon.svg"
-              alt="RealReentryRegister Logo"
-              className="w-full h-full object-contain drop-shadow"
+              alt="RealReentryRegister emblem"
+              className="w-full h-full object-cover drop-shadow"
               onError={(e) => {
                 (e.currentTarget as HTMLElement).style.display = 'none';
               }}
             />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base sm:text-lg font-bold tracking-tight text-[#F4EDE1] font-serif leading-tight">
+          <div className="relative flex-1 py-0.5">
+            {/* The design mix, app-wide (Dec 2, 2026): ONE single gold
+                line behind the header text — exactly one line. */}
+            <span
+              aria-hidden="true"
+              className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#C99A44]/35 pointer-events-none"
+            />
+            <div className="relative flex items-center gap-2">
+              <h1 className="inline-block bg-[#0B0F0E] pr-2 text-base sm:text-lg font-bold tracking-tight text-[#F4EDE1] font-serif leading-tight">
                 RealReentryRegister (RRR)
               </h1>
               {isOffline && (
