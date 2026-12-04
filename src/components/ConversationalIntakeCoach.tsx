@@ -90,24 +90,38 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
   const currentStep = COACH_STEPS[currentStepIndex];
   const currentAnswer = answers[currentStepIndex];
 
-  // Voice dictation
+  // Voice dictation. The hook emits the FULL transcript of the current
+  // dictation session (finals accumulate across pauses), so the answer is
+  // rebuilt as base-at-mic-start + session transcript — the same pattern
+  // as IntakeConversation and PromptTextarea. Appending each emitted
+  // chunk instead would duplicate interim text and drop earlier speech.
+  const baseAnswerRef = React.useRef('');
   const {
     isListening,
     isSupported: isSpeechSupported,
     toggleListening,
     stopListening,
   } = useSpeechRecognition({
-    onTranscriptChange: (chunk) => {
+    onTranscriptChange: (sessionTranscript) => {
+      const base = baseAnswerRef.current;
+      const combined = base ? `${base.trimEnd()} ${sessionTranscript}` : sessionTranscript;
       setAnswers((prev) => {
         const next = [...prev];
-        const existing = next[currentStepIndex];
-        next[currentStepIndex] = existing ? `${existing.trimEnd()} ${chunk}` : chunk;
+        next[currentStepIndex] = combined;
         return next;
       });
     },
   });
 
+  const handleToggleListening = () => {
+    if (!isListening) {
+      baseAnswerRef.current = currentAnswer;
+    }
+    toggleListening();
+  };
+
   const handleTextChange = (text: string) => {
+    baseAnswerRef.current = text;
     setAnswers((prev) => {
       const next = [...prev];
       next[currentStepIndex] = text;
@@ -243,7 +257,7 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
             {isSpeechSupported && (
               <button
                 type="button"
-                onClick={toggleListening}
+                onClick={handleToggleListening}
                 className={`absolute right-3 bottom-3 p-2 rounded-lg transition-all ${
                   isListening
                     ? 'bg-rose-600 text-white animate-pulse shadow-md ring-2 ring-rose-400'
