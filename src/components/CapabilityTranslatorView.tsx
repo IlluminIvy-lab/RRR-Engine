@@ -835,7 +835,7 @@ ${secondarySection}
                 <div className="flex items-center gap-2">
                   <FileCheck className="w-4 h-4 text-[#C99A44]" />
                   <span className="text-xs font-mono font-bold tracking-wider uppercase text-[#F4EDE1]">
-                    AI-Drafted Professional Summary \u2014 Edit Before Use
+                    AI-Drafted Professional Summary — Edit Before Use
                   </span>
                 </div>
                 <button

@@ -4,6 +4,7 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import { translateCapabilityOffline, generateFullPackageOffline } from './src/utils/offlineEngine';
 import { normalizePackage } from './src/utils/provenance';
+import { sanitizeTranslationResult } from './src/utils/translationSanitize';
 
 async function startServer() {
   const app = express();
@@ -272,9 +273,10 @@ Convert the provided raw duties, institutional jobs, or life skills into commerc
 ANTI-FABRICATION CONTRACT (hard rules — violating any of them fails the task):
 1. Use ONLY facts stated in the input experience text. Never invent employers, job titles the user did not hold, dates, locations, metrics, volumes, percentages, headcounts, certifications, or credentials.
 2. RESUME BULLETS: Draft exactly 3 achievement bullets grounded strictly in the input. Use every number, quantity, and timeframe the user provided, word-for-word, in the bullets — never replace a stated number with a placeholder. Only where the input states no number for a volume, team size, or timeframe a hiring manager would expect, write a bracketed placeholder the user fills in, e.g. "[add team size]" or "[add timeframe]". Never write a specific number the user did not provide.
-3. COMPETENCIES: List only skills evidenced by or directly implied by the input. Return exactly 4 hard skills and 4 soft skills; if the input supports fewer, use "[add skill]" placeholders for the rest rather than inventing skills.
+3. COMPETENCIES: List only skills evidenced by or directly implied by the input. Return up to 4 hard skills and 4 soft skills — fewer is correct when the input supports fewer. NEVER pad the lists with placeholders such as "[add skill]" or "[add soft skill]"; a placeholder is not a skill and must never appear in the competencies.
 4. GA PATHWAYS: 2-3 Georgia / Atlanta / Macon corridor training resources, apprenticeship programs, or employer types the user can research. Frame them as leads to verify — never call any employer "verified", and never make claims about an organization's hiring practices.
-5. Plain, direct language. Zero buzzwords, zero patronizing language.
+5. SETTING GATE (hard rule): This tool serves people with criminal records. Georgia law (O.C.G.A. 31-7-350 to 31-7-358) bars people with serious violent felony convictions from employment in licensed facilities, and licensed healthcare facilities (hospitals, nursing homes, assisted living, clinics) are the wrong default target for this audience. NEVER set the commercial title to a role inside a licensed healthcare facility (no "Dietary Aide", no clinical or patient-care titles), and NEVER recommend hospital or healthcare-system employers or licensed clinical credentials (CNA, phlebotomy, sterile processing) as pathways. Translate the same skills to settings outside licensed facilities instead: food service experience becomes commercial kitchens — restaurants, catering, hotels, school and university dining, corporate cafeterias; facility support experience becomes hotels, warehouses, commercial laundry, and facilities operations.
+6. Plain, direct language. Zero buzzwords, zero patronizing language.
 
 INPUT EXPERIENCE:
 "${experience}"`,
@@ -319,7 +321,7 @@ INPUT EXPERIENCE:
         });
 
         const parsed = JSON.parse(response.text || '{}');
-        return res.json({ ...parsed, engineSource: 'ai' });
+        return res.json({ ...sanitizeTranslationResult(parsed), engineSource: 'ai' });
       } catch (error) {
         console.error('Gemini API translation error, using offline engine fallback:', error);
         const fallback = translateCapabilityOffline(experience);
@@ -697,7 +699,8 @@ USER QUESTION:
         const response = await ai.models.generateContent({
           model: GEMINI_MODEL,
           contents: `You are the RRR Capability Engine.
-Translate the following duties or experience into MODE 1 Output format:
+Translate the following duties or experience into MODE 1 Output format.
+Rules: use only facts in the input; never pad skill lists with placeholders like "[add skill]"; and never target roles or employers inside licensed healthcare facilities (hospitals, nursing homes, assisted living) — Georgia bars many records from licensed-facility employment, so translate the same skills to non-healthcare settings (commercial kitchens, hotels, warehouses, facilities operations).
 "${message}"`,
           config: {
             responseMimeType: 'application/json',
@@ -721,7 +724,7 @@ Translate the following duties or experience into MODE 1 Output format:
           },
         });
         const parsed = JSON.parse(response.text || '{}');
-        return res.json({ mode: 'MODE 1', payload: parsed });
+        return res.json({ mode: 'MODE 1', payload: sanitizeTranslationResult(parsed) });
       } catch (e) {
         console.error('Unified chat translation fallback:', e);
       }

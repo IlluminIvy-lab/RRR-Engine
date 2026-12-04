@@ -27,6 +27,7 @@ import {
 } from './types';
 import { translateCapabilityOffline, generateFullPackageOffline } from './utils/offlineEngine';
 import { normalizePackage } from './utils/provenance';
+import { sanitizeTranslationResult } from './utils/translationSanitize';
 
 const PROFILE_API = 'https://rrr-profiles-api.shawantonio.workers.dev';
 
@@ -99,7 +100,10 @@ export default function App() {
   const [currentTranslation, setCurrentTranslation] = useState<TranslationResult | null>(() => {
     try {
       const saved = localStorage.getItem('rrr_last_translation');
-      return saved ? JSON.parse(saved) : null;
+      // Sanitize on load too: a result saved before the Case 001 fixes
+      // can still carry placeholder skills or a healthcare-setting
+      // target, and it should not be shown that way again.
+      return saved ? sanitizeTranslationResult(JSON.parse(saved)) : null;
     } catch {
       return null;
     }
@@ -309,7 +313,7 @@ export default function App() {
         throw new Error('Failed to translate capabilities via API');
       }
 
-      const data: TranslationResult = await response.json();
+      const data: TranslationResult = sanitizeTranslationResult(await response.json());
       data.rawExperience = experienceText;
       data.timestamp = new Date().toISOString();
       setCurrentTranslation(data);
@@ -333,7 +337,7 @@ export default function App() {
   // (Playwright trial finding, 2026-11-19).
   const handleTranslationReceived = (data: TranslationResult, rawText: string) => {
     const stamped: TranslationResult = {
-      ...data,
+      ...sanitizeTranslationResult(data),
       rawExperience: data.rawExperience ?? rawText,
       timestamp: data.timestamp ?? new Date().toISOString(),
     };

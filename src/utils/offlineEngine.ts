@@ -1,5 +1,6 @@
 import { TranslationResult, FullApplicationPackage, ResumeLine } from '../types';
 import { makeLine, sanitizeCoverLetterText } from './provenance';
+import { sanitizeTranslationResult } from './translationSanitize';
 
 /**
  * Client-Side Offline Capability Engine
@@ -91,7 +92,7 @@ function domainProfile(domainIndex: number): DomainProfile | null {
       ],
         gaPathways: [
         "Atlanta metro hospitality & culinary corridor (Downtown/Midtown hotels, Georgia World Congress Center, Hartsfield-Jackson concessions) — research employers directly.",
-        "Hospital food & nutrition services departments (e.g. Grady, Emory) — verify hiring policies with each employer; the app does not verify fair-chance status.",
+        "Commercial kitchens outside licensed care facilities — restaurants, catering companies, school and university dining, corporate cafeterias. Licensed healthcare facilities (hospitals, nursing homes) carry state hiring bars for many records and are not a default target.",
         "Atlanta Technical College / Central Georgia Tech Culinary Arts HOPE Career Grant programs — confirm eligibility."
       ]
       };
@@ -206,7 +207,11 @@ function domainProfile(domainIndex: number): DomainProfile | null {
     }
     case 5: {
       return {
-        commercialTitle: "Clinical Support Operations Specialist",
+        // Setting gate (Case 001 fix, Dec 4, 2026): experience gained in a
+        // facility support role is translated to non-healthcare settings —
+        // licensed healthcare facilities carry state hiring bars for many
+        // records, so "Clinical Support" is never the target title.
+        commercialTitle: "Facilities Support & Sanitation Operations Specialist",
         hardSkills: [
         "Infection Control Practices",
         "Patient Mobility & Transport Support",
@@ -225,9 +230,9 @@ function domainProfile(domainIndex: number): DomainProfile | null {
         "Maintained logs and handover summaries supporting shift-to-shift communication [add documentation system, if any]."
       ],
         gaPathways: [
-        "Hospital facilities, transport, and clinical-support departments (e.g. Grady, Piedmont, Emory) — verify each employer's hiring policies directly; the app does not verify fair-chance status.",
-        "Georgia HOPE Career Grant certifications (phlebotomy, sterile processing, CNA) at Atlanta Technical College — confirm eligibility.",
-        "Healthcare support staffing agencies — research terms and placement fees before signing anything."
+        "The same sanitation, transport, and supply-staging skills outside licensed care facilities — hotel and convention operations, commercial laundry and linen services, warehouse and facilities support. Licensed healthcare facilities (hospitals, nursing homes, assisted living) carry state hiring bars for many records and are not a default target.",
+        "Technical College System of Georgia (TCSG) logistics, facilities, and environmental-services certificate programs — confirm eligibility and program availability.",
+        "General staffing agencies for facilities and logistics roles — research terms and placement fees before signing anything."
       ]
       };
     }
@@ -401,7 +406,7 @@ export function translateCapabilityOffline(experience: string): TranslationResul
     hardSkills = [...statedCerts, ...hardSkills.filter((s) => !statedCerts.includes(s))];
   }
 
-  return {
+  return sanitizeTranslationResult({
     commercialTitle,
     competencies: {
       hardSkills,
@@ -423,7 +428,7 @@ export function translateCapabilityOffline(experience: string): TranslationResul
       : {}),
     rawExperience: experience,
     timestamp: new Date().toISOString()
-  };
+  });
 }
 
 /**
