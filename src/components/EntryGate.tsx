@@ -9,6 +9,7 @@ import {
   Landmark,
   ListTodo,
   Compass,
+  LifeBuoy,
 } from 'lucide-react';
 import { AppMode } from '../types';
 
@@ -95,6 +96,7 @@ interface ToolHomeProps {
   onNavigateMode: (mode: AppMode) => void;
   onOpenConsole: () => void;
   onVoice: () => void;
+  onHumanReview?: () => void;
   /** State 2 (spec §4): set when a profile is unlocked this session.
    *  The tailored home then leads with the urgent card and the work in
    *  progress, ahead of the tool cards. */
@@ -145,6 +147,13 @@ const TOOL_CARDS: ToolCard[] = [
     description: 'Employment, housing, ID, support — in one list.',
     icon: <ListTodo className="w-5 h-5" />,
     action: (p) => p.onNavigateMode('tracker'),
+  },
+  {
+    id: 'toolhome-card-human-review',
+    title: 'Ask for a human review',
+    description: 'Send your answers, word for word, to the founder of RealReentryRegister for a personal review and reply.',
+    icon: <LifeBuoy className="w-5 h-5" />,
+    action: (p) => p.onHumanReview?.(),
   },
   {
     id: 'toolhome-card-decision-tree',

@@ -11,6 +11,7 @@ import { PageNavigationBar } from './components/common/PageNavigationBar';
 import { SavedSessionsModal } from './components/SavedSessionsModal';
 import { ProfileSyncPanel } from './components/ProfileSyncPanel';
 import { AIAdvisorChat } from './components/AIAdvisorChat';
+import { HumanReviewPanel, buildHumanReviewPacket } from './components/HumanReviewPanel';
 import { EntryGate, ToolHome, EntryRoute } from './components/EntryGate';
 import { IntakeConversation, createEmptyIntakeState } from './components/IntakeConversation';
 import { 
@@ -105,6 +106,7 @@ export default function App() {
     setCurrentMode(route.mode);
   };
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [isSavedSessionsOpen, setIsSavedSessionsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -767,6 +769,7 @@ export default function App() {
                 onRouteStep={handleEntryRoute}
                 onBrowseTools={() => setEntryView('toolhome')}
                 onOpenProfile={() => setIsSavedSessionsOpen(true)}
+                onHumanReview={() => setIsReviewOpen(true)}
                 profileUnlocked={profileUnlocked}
               />
             )}
@@ -776,6 +779,7 @@ export default function App() {
                 onNavigateMode={handleSelectMode}
                 onOpenConsole={() => setEntryView('console')}
                 onVoice={() => setEntryView('console')}
+                onHumanReview={() => setIsReviewOpen(true)}
                 tailored={tailoredHome}
               />
             )}
@@ -830,6 +834,7 @@ export default function App() {
             isLoading={isLoading}
             onSendToDecisionTree={() => setCurrentMode('decision_tree')}
             onClearTranslation={handleClearTranslation}
+            onHumanReview={() => setIsReviewOpen(true)}
             initialExperience={intakeExperiencePrefill || intakeState.extracted.rawExperience || undefined}
           />
         )}
@@ -946,6 +951,15 @@ export default function App() {
             showToast={showToast}
           />
         }
+      />
+
+      {/* Human Review (Dec 4, 2026): consent-first submission of the
+          user's verbatim answers + labeled generated output. */}
+      <HumanReviewPanel
+        isOpen={isReviewOpen}
+        onClose={() => setIsReviewOpen(false)}
+        packet={buildHumanReviewPacket(intakeState, currentTranslation)}
+        showToast={showToast}
       />
 
       {/* Share & Cloud Sync Modal */}

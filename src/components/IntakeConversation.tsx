@@ -5,6 +5,7 @@ import {
   Compass,
   KeyRound,
   Landmark,
+  LifeBuoy,
   Layers,
   ListTodo,
   Mic,
@@ -269,6 +270,7 @@ interface IntakeConversationProps {
   onRouteStep: (route: EntryRoute, prefillExperience?: string) => void;
   onBrowseTools: () => void;
   onOpenProfile: () => void;
+  onHumanReview?: () => void;
   profileUnlocked: boolean;
 }
 
@@ -278,6 +280,7 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
   onRouteStep,
   onBrowseTools,
   onOpenProfile,
+  onHumanReview,
   profileUnlocked,
 }) => {
   const [draft, setDraft] = useState('');
@@ -849,6 +852,16 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
               >
                 <KeyRound className="w-4 h-4" />
                 <span>Save to a profile for Continue</span>
+              </button>
+            )}
+            {onHumanReview && (
+              <button
+                type="button"
+                onClick={onHumanReview}
+                className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl border border-[#C99A44]/60 text-[#F4EDE1] text-xs font-bold"
+              >
+                <LifeBuoy className="w-4 h-4 text-[#C99A44]" />
+                <span>Ask for a human review</span>
               </button>
             )}
           </div>

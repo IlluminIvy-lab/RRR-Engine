@@ -11,3 +11,19 @@ services:
         value: production
       - key: GEMINI_API_KEY
         sync: false # Set securely in Render dashboard
+      # Human review delivery (Dec 4, 2026): set REVIEW_INBOX plus either
+      # REVIEW_WEBHOOK_URL or the REVIEW_SMTP_* set to open review requests.
+      - key: REVIEW_INBOX
+        sync: false
+      - key: REVIEW_WEBHOOK_URL
+        sync: false
+      - key: REVIEW_SMTP_HOST
+        sync: false
+      - key: REVIEW_SMTP_PORT
+        sync: false
+      - key: REVIEW_SMTP_USER
+        sync: false
+      - key: REVIEW_SMTP_PASS
+        sync: false
+      - key: REVIEW_MAIL_FROM
+        sync: false

@@ -26,7 +26,8 @@ import {
   Wrench,
   Bot,
   Mic,
-  MicOff
+  MicOff,
+  LifeBuoy
 } from 'lucide-react';
 import { TranslationResult } from '../types';
 import { SAMPLE_INSTITUTIONAL_EXPERIENCES } from '../data/georgiaResources';
@@ -43,6 +44,7 @@ interface CapabilityTranslatorViewProps {
   isLoading: boolean;
   onSendToDecisionTree?: () => void;
   onClearTranslation?: () => void;
+  onHumanReview?: () => void;
   initialExperience?: string;
 }
 
@@ -52,6 +54,7 @@ export const CapabilityTranslatorView: React.FC<CapabilityTranslatorViewProps> =
   isLoading,
   onSendToDecisionTree,
   onClearTranslation,
+  onHumanReview,
   initialExperience,
 }) => {
   // Mode selection: Free-form paragraph vs Guided 4-question mode vs Multi-turn Conversational Coach
@@ -649,6 +652,17 @@ ${secondarySection}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Clear Saved</span>
+                </button>
+              )}
+
+              {onHumanReview && (
+                <button
+                  id="translator-human-review-btn"
+                  onClick={onHumanReview}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#2F4A3E] hover:bg-[#2F4A3E]/80 text-xs font-semibold text-[#F4EDE1] border border-[#C99A44]/40 transition-colors"
+                >
+                  <LifeBuoy className="w-3.5 h-3.5 text-[#C99A44]" />
+                  <span>Ask for a human review</span>
                 </button>
               )}
 
