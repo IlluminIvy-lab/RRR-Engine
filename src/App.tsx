@@ -970,8 +970,8 @@ export default function App() {
       {/* Print Stylesheet Clean Header for Direct Printing */}
       <footer style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }} className="border-t border-[#F4EDE1]/15 bg-[#0E1512] py-4 text-center text-xs font-mono text-[#F4EDE1]/60 print:hidden">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span><a href="https://rrr-landing.onrender.com" className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors">RealReentryRegister™</a> — Reentry Tools, All in One Place • Georgia</span>
-          <span className="text-[#C99A44]">Make the system visible. Make the path clearer.</span>
+          <span><a href="https://rrr-landing.onrender.com" className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors">RealReentryRegister™</a> • Georgia</span>
+          <span className="text-[#C99A44]">Reentry tools, all in one place.</span>
         </div>
       </footer>
     </div>

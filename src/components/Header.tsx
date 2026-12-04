@@ -47,11 +47,12 @@ export const Header: React.FC<HeaderProps> = ({ isOffline = false }) => {
                 </span>
               )}
             </div>
+            {/* One line only (Case 001 fix, Dec 4, 2026): the header used
+                to carry both the slogan and "all in one place," and the
+                footer then repeated both. The slogan lives here; the
+                footer carries the name and Georgia only. */}
             <p className="text-[11px] sm:text-xs text-[#F4EDE1]/70 font-sans tracking-wide italic">
               "Make the system visible. Make the path clearer."
-            </p>
-            <p className="text-[11px] sm:text-xs text-[#F4EDE1]/80 font-sans tracking-wide">
-              Georgia reentry tools, all in one place.
             </p>
           </div>
         </div>

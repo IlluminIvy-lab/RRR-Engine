@@ -1,4 +1,7 @@
-const CACHE_NAME = 'rrr-engine-cache-v4';
+// v5 (Dec 4, 2026, Case 001 fix pass): forces every installed client off
+// the v4 caches so the safe-area, dictation, and boot-splash builds are
+// what actually loads after this deploy.
+const CACHE_NAME = 'rrr-engine-cache-v5';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',

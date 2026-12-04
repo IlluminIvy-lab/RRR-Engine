@@ -2,7 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Pinch-to-zoom disabled in the app shell — Ivy's direct call
+         (Case 001, Dec 4, 2026): zooming broke the fixed layout and
+         stranded controls off-screen. The safe-area layout fixes are
+         what make zoom unnecessary here. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>RealReentryRegister — Georgia Reentry Tools</title>
     <meta name="description" content="Georgia reentry tools, all in one place. Translates institutional experience into commercial roles, builds resumes, tracks applications, sequences reentry steps, and lists Georgia resources." />
     <meta property="og:title" content="RealReentryRegister — Georgia Reentry Tools" />
@@ -25,8 +29,33 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..800;1,9..144,400..800&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   </head>
-  <body class="bg-[#0E1512] text-[#F4EDE1] antialiased font-sans">
-    <div id="root"></div>
+  <body class="bg-[#0E1512] text-[#F4EDE1] antialiased font-sans" style="background-color:#0E1512">
+    <div id="root">
+      <!-- Boot splash (Case 001 fix, Dec 4, 2026): a cold load used to
+           show a blank white screen until the app bundle arrived —
+           Ivy had to refresh to get the page at all. This inline splash
+           paints immediately on the brand background; React replaces
+           it the moment the app mounts. If the bundle is still not
+           running after 12 seconds (free-tier server waking, a stalled
+           download), the watchdog below swaps in a plain-language
+           message with a reload button instead of leaving a blank
+           screen. -->
+      <div id="boot-splash" style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-family:Georgia,serif;color:#F4EDE1;background-color:#0E1512">
+        <div style="font-size:22px;font-weight:700;letter-spacing:.01em">RealReentryRegister</div>
+        <div id="boot-status" style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#F4EDE1;opacity:.75">Loading your reentry tools…</div>
+        <button id="boot-retry" type="button" style="display:none;font-family:system-ui,-apple-system,sans-serif;font-size:15px;font-weight:600;background:#C99A44;color:#0E1512;border:0;border-radius:12px;padding:12px 22px;min-height:44px" onclick="window.location.reload()">Tap to reload</button>
+      </div>
+      <script>
+        setTimeout(function () {
+          var status = document.getElementById('boot-status');
+          var retry = document.getElementById('boot-retry');
+          if (document.getElementById('boot-splash') && status && retry) {
+            status.textContent = 'Still loading — the server may be waking up. Wait a few more seconds, or tap reload.';
+            retry.style.display = 'inline-block';
+          }
+        }, 12000);
+      </script>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -684,6 +684,26 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
         )}
       </div>
 
+      {/* Profile offer at the START of Begin (Case 001 fix, Dec 4, 2026):
+          profile creation used to surface only after a plan existed, so
+          the save path was discovered late or never. One plain line, one
+          tap, dismissible by simply starting to answer. */}
+      {!profileUnlocked && userMessageCount === 0 && (
+        <div className="rounded-xl border border-[#F4EDE1]/15 bg-[#2F4A3E]/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs sm:text-sm text-[#F4EDE1]/85 leading-relaxed">
+            Want your answers and work to follow you to another phone? That takes a free profile — a PIN you choose and a code to keep.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-lg bg-[#C99A44] text-[#0E1512] text-xs font-bold shrink-0"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Save or unlock a profile</span>
+          </button>
+        </div>
+      )}
+
       {isBasicMode && (
         <div
           id="intake-basic-mode-notice"
