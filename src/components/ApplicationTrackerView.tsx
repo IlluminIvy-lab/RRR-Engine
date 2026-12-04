@@ -57,15 +57,12 @@ export const submissionStatement = (item: TrackerItem): string => {
   return 'Not yet submitted — package in preparation.';
 };
 
+// Preset employers are suggestions the Engine itself makes, so the
+// setting gate applies to them (Case 001 fix, Dec 4, 2026): no
+// licensed healthcare facilities (hospitals, medical centers) — Georgia
+// bars many records from licensed-facility employment, and a preset
+// must never be the thing that points a user at a barred workplace.
 const PRESET_GA_EMPLOYERS = [
-  {
-    company: 'Grady Health System',
-    role: 'Patient Logistics & Facilities Specialist',
-    corridor: 'Atlanta Metro' as const,
-    fairChancePolicyNotes: 'Verified Fair-Chance healthcare employer. Evaluates individual qualifications without blanket disqualification.',
-    wageTarget: '$19 – $24/hr + Full Benefits',
-    nextImmediateAction: 'Submit application via Grady Careers portal and contact Department Talent Recruiter.',
-  },
   {
     company: 'MARTA (Metropolitan Atlanta Rapid Transit Authority)',
     role: 'Transit Maintenance & Facility Operations',
@@ -89,14 +86,6 @@ const PRESET_GA_EMPLOYERS = [
     fairChancePolicyNotes: 'Major logistics employer with fast promotion pipelines and Teamsters health benefits.',
     wageTarget: '$21/hr + Earn-and-Learn Tuition Assistance',
     nextImmediateAction: 'Complete online application for twilight or day shift staging operations.',
-  },
-  {
-    company: 'Central Georgia Health System (Macon)',
-    role: 'Environmental Services & Supply Staging',
-    corridor: 'Macon / Central GA' as const,
-    fairChancePolicyNotes: 'Central GA regional medical center with fair-chance intake policies for facilities.',
-    wageTarget: '$17 – $21/hr',
-    nextImmediateAction: 'Tailor resume for healthcare sanitation protocols and apply online.',
   },
 ];
 
