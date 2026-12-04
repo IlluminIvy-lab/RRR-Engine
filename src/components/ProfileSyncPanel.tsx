@@ -23,6 +23,33 @@ const PROFILE_API = 'https://rrr-profiles-api.shawantonio.workers.dev';
 const LS_CODE_KEY = 'rrr_profile_access_code';
 const SS_TOKEN_KEY = 'rrr_profile_token';
 
+const LS_USERNAME_KEY = 'rrr_profile_username';
+
+// Username rules mirror the Worker exactly (workers/profiles-api,
+// v3): lowercase, trimmed, single spaces; two words, or one word of
+// at least 10 characters; letters, numbers, spaces, hyphens,
+// underscores, apostrophes only.
+const normalizeUsername = (input: string): string =>
+  input.toLowerCase().trim().replace(/\s+/g, ' ');
+
+const usernameProblem = (input: string): string | null => {
+  const n = normalizeUsername(input);
+  if (!n) return 'Choose a username.';
+  if (n.length > 64) return 'That username is too long — keep it under 64 characters.';
+  if (!/^[a-z0-9 _\-']+$/.test(n)) {
+    return 'Use only letters, numbers, spaces, hyphens, or underscores in your username.';
+  }
+  if (n.length < 10 && n.split(' ').filter(Boolean).length < 2) {
+    return 'Make it two words, or one word of at least 10 letters — something only you would pick.';
+  }
+  return null;
+};
+
+// A profile key is 12 code characters, usually typed XXXX-XXXX-XXXX.
+// Anything else typed into the unlock field is treated as a username.
+const looksLikeProfileKey = (input: string): boolean =>
+  input.replace(/[^A-Za-z0-9]/g, '').length === 12;
+
 const NEED_OPTIONS: { key: ProfileNeedKey; label: string }[] = [
   { key: 'sleep', label: 'A place to sleep' },
   { key: 'food', label: 'Food' },
@@ -85,7 +112,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
   const [unlockCode, setUnlockCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [justCreated, setJustCreated] = useState<{ accessCode: string; recoveryCode: string | null } | null>(null);
+  const [justCreated, setJustCreated] = useState<{ accessCode: string; recoveryCode: string | null; username: string | null } | null>(null);
   const [showUnlockForm, setShowUnlockForm] = useState(false);
   const [showRecoverForm, setShowRecoverForm] = useState(false);
   const [recoverCodeInput, setRecoverCodeInput] = useState('');
@@ -93,15 +120,27 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
   const [recoveredCodes, setRecoveredCodes] = useState<{ accessCode: string; recoveryCode: string } | null>(null);
   const [newPin, setNewPin] = useState('');
   const [newPinConfirm, setNewPinConfirm] = useState('');
+  const [usernameSupported, setUsernameSupported] = useState(false);
+  const [createUsername, setCreateUsername] = useState('');
+  const [savedUsername, setSavedUsername] = useState<string | null>(() => {
+    try { return localStorage.getItem(LS_USERNAME_KEY); } catch { return null; }
+  });
+  const [hasUsername, setHasUsername] = useState(false);
+  const [usernameInput, setUsernameInput] = useState('');
 
   const unlocked = !!token;
 
-  const storeSession = (code: string, tok: string) => {
+  const storeSession = (code: string, tok: string, username?: string | null) => {
     setAccessCode(code);
     setToken(tok);
     try {
       localStorage.setItem(LS_CODE_KEY, code);
       sessionStorage.setItem(SS_TOKEN_KEY, tok);
+      if (username) {
+        setSavedUsername(username);
+        setHasUsername(true);
+        localStorage.setItem(LS_USERNAME_KEY, username);
+      }
     } catch {}
   };
 
@@ -118,6 +157,9 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     setMustResetPin(false);
     setRecoveredCodes(null);
     try { localStorage.removeItem(LS_CODE_KEY); } catch {}
+    setSavedUsername(null);
+    setHasUsername(false);
+    try { localStorage.removeItem(LS_USERNAME_KEY); } catch {}
   };
 
   const applyProfile = (profile: Partial<CloudProfile>, updatedAt: string | null) => {
@@ -144,6 +186,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     if (!resp.ok) throw new Error('Could not load your profile. Please try again.');
     const data = await resp.json();
     if (data.mustResetPin) setMustResetPin(true);
+    if (typeof data.hasUsername === 'boolean') setHasUsername(data.hasUsername);
     const prof = (data.profile || {}) as Partial<CloudProfile>;
     applyProfile(prof, data.updatedAt || null);
     if (restoreOnLoad) {
@@ -161,6 +204,19 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Username unlock exists only once Worker v3 is deployed. The v2
+  // health answer has no usernameUnlock flag, so until then no
+  // username field is shown anywhere and the profile-key flow is the
+  // only flow — unchanged.
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${PROFILE_API}/health`)
+      .then((r) => r.json())
+      .then((d) => { if (!cancelled && d && d.usernameUnlock === true) setUsernameSupported(true); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -171,6 +227,15 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     if (createPin !== pinConfirm) {
       setError('The two PINs do not match.');
       return;
+    }
+    let normalizedUsername: string | null = null;
+    if (usernameSupported) {
+      const problem = usernameProblem(createUsername);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+      normalizedUsername = normalizeUsername(createUsername);
     }
     setBusy(true);
     try {
@@ -214,14 +279,23 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
       const resp = await fetch(`${PROFILE_API}/profiles`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: createPin, profile: starter }),
+        body: JSON.stringify({
+          pin: createPin,
+          profile: starter,
+          ...(normalizedUsername ? { username: normalizedUsername } : {}),
+        }),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.error || 'Could not create your profile.');
-      storeSession(data.accessCode, data.token);
-      setJustCreated({ accessCode: data.accessCode, recoveryCode: data.recoveryCode || null });
+      storeSession(data.accessCode, data.token, data.username || normalizedUsername);
+      setJustCreated({
+        accessCode: data.accessCode,
+        recoveryCode: data.recoveryCode || null,
+        username: data.username || normalizedUsername,
+      });
       setCreatePin('');
       setPinConfirm('');
+      setCreateUsername('');
       await fetchProfile(data.token);
       showToast('Profile created — it now follows you to any device');
     } catch (err: any) {
@@ -234,32 +308,48 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const code = (unlockCode || accessCode || '').trim();
-    if (!code) {
-      setError('Enter your profile key.');
+    const entered = unlockCode.trim();
+    if (!entered && !accessCode) {
+      setError('Enter your username or your profile key.');
       return;
     }
     if (!/^\d{4,6}$/.test(unlockPin)) {
       setError('Enter your PIN (4 to 6 digits).');
       return;
     }
+    // Route by shape: a stored key on this device needs no typing;
+    // typed input that is 12 code characters is the profile key;
+    // anything else is the username.
+    let body: { accessCode?: string; username?: string; pin: string };
+    if (!entered && accessCode) {
+      body = { accessCode, pin: unlockPin };
+    } else if (looksLikeProfileKey(entered)) {
+      body = { accessCode: entered, pin: unlockPin };
+    } else {
+      body = { username: normalizeUsername(entered), pin: unlockPin };
+    }
     setBusy(true);
     try {
       const resp = await fetch(`${PROFILE_API}/profiles/unlock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accessCode: code, pin: unlockPin }),
+        body: JSON.stringify(body),
       });
       const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.error || 'Access code or PIN not recognized.');
-      storeSession(data.accessCode, data.token);
+      if (!resp.ok) {
+        if (data.usernameUnavailable) {
+          throw new Error('Usernames are not turned on yet. Use your profile key and PIN for now.');
+        }
+        throw new Error(data.error || 'Username, profile key, or PIN not recognized.');
+      }
+      storeSession(data.accessCode, data.token, data.username || body.username || null);
       setUnlockPin('');
       setUnlockCode('');
       setShowUnlockForm(false);
       await fetchProfile(data.token, true);
       showToast('Profile unlocked on this device');
     } catch (err: any) {
-      setError(err.message || 'Access code or PIN not recognized.');
+      setError(err.message || 'Username, profile key, or PIN not recognized.');
     } finally {
       setBusy(false);
     }
@@ -327,6 +417,51 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
       showToast('New PIN set — your profile is fully open again');
     } catch (err: any) {
       setError(err.message || 'Could not set your new PIN.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSetUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!token) return;
+    const problem = usernameProblem(usernameInput);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setBusy(true);
+    try {
+      const resp = await fetch(`${PROFILE_API}/profiles/me/username`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ username: normalizeUsername(usernameInput) }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 401) {
+        clearSession();
+        setError('Your unlock session ended. Unlock your profile again.');
+        return;
+      }
+      if (resp.status === 403 && data.mustResetPin) {
+        setMustResetPin(true);
+        setError('Set a new PIN first, then you can set a username.');
+        return;
+      }
+      if (!resp.ok) {
+        if (data.usernameUnavailable) {
+          throw new Error('Usernames are not turned on yet. Your profile key and PIN still work as they are.');
+        }
+        throw new Error(data.error || 'Could not save that username.');
+      }
+      setSavedUsername(data.username || normalizeUsername(usernameInput));
+      setHasUsername(true);
+      try { localStorage.setItem(LS_USERNAME_KEY, data.username || normalizeUsername(usernameInput)); } catch {}
+      setUsernameInput('');
+      showToast('Username saved — it opens your profile with your PIN');
+    } catch (err: any) {
+      setError(err.message || 'Could not save that username.');
     } finally {
       setBusy(false);
     }
@@ -607,7 +742,10 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
       </div>
       <p className="text-xs text-[#F4EDE1]/80 leading-relaxed">
         A profile is saved on the RealReentryRegister server, not just this phone. On this phone your
-        PIN alone opens it. On a different phone or computer, the profile key plus your PIN opens it,
+        PIN alone opens it. On a different phone or computer,
+        {usernameSupported
+          ? ' your username plus your PIN opens it — or the profile key plus your PIN —'
+          : ' the profile key plus your PIN opens it,'}
         and your answers, needs, and work are there.
       </p>
 
@@ -631,6 +769,18 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
             your profile on a <em>different</em> phone or computer, and the recovery code is only
             for the day the PIN is forgotten.
           </p>
+          {justCreated.username && (
+            <>
+              <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Your username</p>
+              <div className="text-2xl font-mono font-bold tracking-[0.1em] text-[#F4EDE1] text-center py-1">
+                {justCreated.username}
+              </div>
+              <p className="text-xs text-[#F4EDE1] leading-relaxed">
+                Your username plus your PIN opens your profile on any device. On this phone,
+                the PIN alone is enough.
+              </p>
+            </>
+          )}
           <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Profile key (for a new device)</p>
           <div className="text-2xl font-mono font-bold tracking-[0.2em] text-[#F4EDE1] text-center py-1">
             {justCreated.accessCode}
@@ -702,16 +852,24 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
             <>
               <form onSubmit={handleUnlock} className="space-y-2">
                 <div>
-                  <label className={labelCls} htmlFor="profile-code-unlock">Profile key (from your first device)</label>
+                  <label className={labelCls} htmlFor="profile-code-unlock">
+                    {usernameSupported ? 'Username or profile key' : 'Profile key (from your first device)'}
+                  </label>
                   <input
                     id="profile-code-unlock"
                     type="text"
                     autoComplete="off"
                     value={unlockCode}
-                    onChange={(e) => setUnlockCode(e.target.value.toUpperCase())}
-                    placeholder="XXXX-XXXX-XXXX"
-                    className={`${inputCls} font-mono tracking-widest`}
+                    onChange={(e) => setUnlockCode(e.target.value)}
+                    placeholder={usernameSupported ? 'Your username, or XXXX-XXXX-XXXX' : 'XXXX-XXXX-XXXX'}
+                    className={inputCls}
                   />
+                  {usernameSupported && (
+                    <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed mt-1">
+                      Either one works with your PIN: the username you chose, or the profile key
+                      from your first device.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className={labelCls} htmlFor="profile-pin-unlock2">Your PIN</label>
@@ -739,6 +897,25 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
               <div className="pt-2 border-t border-[#2F4A3E]/60">
                 <form onSubmit={handleCreate} className="space-y-2">
                   <p className="text-xs font-semibold text-[#F4EDE1]">New here? Create a profile:</p>
+                  {usernameSupported && (
+                    <div>
+                      <label className={labelCls} htmlFor="profile-username-new">Choose a username</label>
+                      <input
+                        id="profile-username-new"
+                        type="text"
+                        autoComplete="off"
+                        value={createUsername}
+                        onChange={(e) => setCreateUsername(e.target.value)}
+                        placeholder="Two words, or one long word"
+                        className={inputCls}
+                      />
+                      <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed mt-1">
+                        Pick a username only you would pick — two words, or one word of at least
+                        10 letters. Never your name, a birthday, or your release date. Your
+                        username plus your PIN opens your profile on any device.
+                      </p>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className={labelCls} htmlFor="profile-pin-new">Choose a PIN</label>
@@ -769,9 +946,9 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                   </div>
                   <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed">
                     This PIN is the one secret to remember — on this phone it alone opens your profile.
-                    Creating the profile also issues a profile key (only needed on a different device)
-                    and a recovery code (only needed if the PIN is forgotten). Neither has to be
-                    memorized; both can be kept with the profile file below.
+                    {usernameSupported
+                      ? ' On a different device, your username plus your PIN opens it. Creating the profile also issues a profile key as a backup and a recovery code (only needed if the PIN is forgotten). Neither has to be memorized; both can be kept with the profile file below.'
+                      : ' Creating the profile also issues a profile key (only needed on a different device) and a recovery code (only needed if the PIN is forgotten). Neither has to be memorized; both can be kept with the profile file below.'}
                   </p>
                   <button
                     type="submit"
@@ -930,6 +1107,41 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                 I wrote them down
               </button>
             </div>
+          )}
+
+          {usernameSupported && (
+            <form onSubmit={handleSetUsername} className="space-y-2">
+              <div>
+                <label className={labelCls} htmlFor="profile-username-set">
+                  {hasUsername ? 'Change your username' : 'Add a username'}
+                </label>
+                <input
+                  id="profile-username-set"
+                  type="text"
+                  autoComplete="off"
+                  value={usernameInput}
+                  onChange={(e) => setUsernameInput(e.target.value)}
+                  placeholder={savedUsername || 'Two words, or one long word'}
+                  className={inputCls}
+                />
+              </div>
+              <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed">
+                {savedUsername
+                  ? `On this device your username is saved as "${savedUsername}". `
+                  : ''}
+                A username plus your PIN opens your profile on a different phone or computer, so
+                the profile key is not the only way in. Pick a username only you would pick —
+                never your name, a birthday, or your release date.
+              </p>
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#2F4A3E] hover:bg-[#3a5c4e] text-[#F4EDE1] font-bold text-xs border border-[#C99A44]/40 transition-colors disabled:opacity-50"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#C99A44]" />
+                <span>{busy ? 'Saving…' : hasUsername ? 'Change my username' : 'Add my username'}</span>
+              </button>
+            </form>
           )}
 
           <div>
