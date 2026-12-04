@@ -213,7 +213,7 @@ export const PromptTextarea: React.FC<PromptTextareaProps> = ({
                 onSubmit();
               }}
               disabled={(!value.trim() && !allowEmptySubmit) || isLoading || disabled}
-              className="px-4 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs shadow-md transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shrink-0"
+              className="px-4 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs shadow-md transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shrink-0"
             >
               <span>{submitButtonText}</span>
               <Send className="w-3.5 h-3.5" />

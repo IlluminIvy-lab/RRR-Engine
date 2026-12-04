@@ -59,7 +59,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
   };
 
   return (
-    <div className="border-t border-[#2B2B2B] bg-[#0B0F0E]/95 backdrop-blur-md p-3 sm:p-4 rounded-2xl shadow-xl mt-8 space-y-3">
+    <div className="border-t border-[#2B2B2B] bg-[#0E1512]/95 backdrop-blur-md p-3 sm:p-4 rounded-2xl shadow-xl mt-8 space-y-3">
       {/* Top Bar: Progression & Previous/Next Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Progression Status Indicator */}
@@ -140,7 +140,7 @@ export const PageNavigationBar: React.FC<PageNavigationBarProps> = ({
             type="button"
             onClick={handleNext}
             disabled={currentMode === 'advisor'}
-            className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[44px] rounded-lg text-xs font-bold text-[#0B0F0E] bg-[#C99A44] hover:bg-[#b88c3a] disabled:opacity-40 disabled:cursor-not-allowed shadow-md transition-colors"
+            className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[44px] rounded-lg text-xs font-bold text-[#0E1512] bg-[#C99A44] hover:bg-[#b88c3a] disabled:opacity-40 disabled:cursor-not-allowed shadow-md transition-colors"
           >
             <span>Next</span>
             <ChevronRight className="w-3.5 h-3.5" />

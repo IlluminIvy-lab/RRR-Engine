@@ -459,7 +459,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
       </div>
 
       {/* Message Output Container */}
-      <div className="min-h-[440px] max-h-[600px] overflow-y-auto bg-[#0B0F0E] border border-[#F4EDE1]/15 rounded-2xl p-4 sm:p-6 space-y-6 font-mono text-xs shadow-2xl no-scrollbar">
+      <div className="min-h-[440px] max-h-[600px] overflow-y-auto bg-[#0E1512] border border-[#F4EDE1]/15 rounded-2xl p-4 sm:p-6 space-y-6 font-mono text-xs shadow-2xl no-scrollbar">
         {messages.map((msg) => (
           <div
             key={msg.id}
@@ -484,7 +484,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                     className="group relative rounded-2xl bg-[#2F4A3E] hover:bg-[#2F4A3E]/95 border border-[#F4EDE1]/15 hover:border-[#C99A44]/80 p-5 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] cursor-pointer shadow-lg flex flex-col justify-between"
                   >
                     <div className="space-y-3">
-                      <div className="w-8 h-8 rounded-xl bg-[#0B0F0E]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
+                      <div className="w-8 h-8 rounded-xl bg-[#0E1512]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
                         <Sparkles className="w-4 h-4" />
                       </div>
                       <div>
@@ -509,7 +509,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                     className="group relative rounded-2xl bg-[#2F4A3E] hover:bg-[#2F4A3E]/95 border border-[#F4EDE1]/15 hover:border-[#C99A44]/80 p-5 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] cursor-pointer shadow-lg flex flex-col justify-between"
                   >
                     <div className="space-y-3">
-                      <div className="w-8 h-8 rounded-xl bg-[#0B0F0E]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
+                      <div className="w-8 h-8 rounded-xl bg-[#0E1512]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
                         <Layers className="w-4 h-4" />
                       </div>
                       <div>
@@ -534,7 +534,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                     className="group relative rounded-2xl bg-[#2F4A3E] hover:bg-[#2F4A3E]/95 border border-[#F4EDE1]/15 hover:border-[#C99A44]/80 p-5 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] cursor-pointer shadow-lg flex flex-col justify-between"
                   >
                     <div className="space-y-3">
-                      <div className="w-8 h-8 rounded-xl bg-[#0B0F0E]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
+                      <div className="w-8 h-8 rounded-xl bg-[#0E1512]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
                         <Landmark className="w-4 h-4" />
                       </div>
                       <div>
@@ -559,7 +559,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                     className="group relative rounded-2xl bg-[#2F4A3E] hover:bg-[#2F4A3E]/95 border border-[#F4EDE1]/15 hover:border-[#C99A44]/80 p-5 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] cursor-pointer shadow-lg flex flex-col justify-between"
                   >
                     <div className="space-y-3">
-                      <div className="w-8 h-8 rounded-xl bg-[#0B0F0E]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
+                      <div className="w-8 h-8 rounded-xl bg-[#0E1512]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
                         <ListTodo className="w-4 h-4" />
                       </div>
                       <div>
@@ -584,7 +584,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                     className="group relative rounded-2xl bg-[#2F4A3E] hover:bg-[#2F4A3E]/95 border border-[#F4EDE1]/15 hover:border-[#C99A44]/80 p-5 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] cursor-pointer shadow-lg flex flex-col justify-between"
                   >
                     <div className="space-y-3">
-                      <div className="w-8 h-8 rounded-xl bg-[#0B0F0E]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
+                      <div className="w-8 h-8 rounded-xl bg-[#0E1512]/40 border border-[#C99A44]/30 flex items-center justify-center text-[#C99A44] group-hover:scale-110 transition-transform">
                         <Compass className="w-4 h-4" />
                       </div>
                       <div>
@@ -610,7 +610,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
               <div
                 className={`p-3.5 rounded-xl max-w-2xl leading-relaxed whitespace-pre-wrap ${
                   msg.sender === 'user'
-                    ? 'bg-[#C99A44] text-[#0B0F0E] font-semibold'
+                    ? 'bg-[#C99A44] text-[#0E1512] font-semibold'
                     : 'bg-[#2F4A3E] text-[#F4EDE1] border border-[#F4EDE1]/15 font-mono text-xs'
                 }`}
               >
@@ -633,7 +633,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => printCapabilityTranslator(msg.translationData!)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0B0F0E] hover:bg-[#2B2B2B] text-[11px] font-bold text-[#F4EDE1] transition-colors shadow-sm"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0E1512] hover:bg-[#2B2B2B] text-[11px] font-bold text-[#F4EDE1] transition-colors shadow-sm"
                       title="Print or Save as PDF via native dialog"
                     >
                       <Printer className="w-3.5 h-3.5" />
@@ -650,7 +650,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
 
                     <button
                       onClick={() => generateResumeDocx(msg.translationData!)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#C99A44] hover:bg-[#C99A44]/90 text-[11px] font-bold text-[#0B0F0E] transition-colors shadow-sm"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#C99A44] hover:bg-[#C99A44]/90 text-[11px] font-bold text-[#0E1512] transition-colors shadow-sm"
                     >
                       <FileText className="w-3.5 h-3.5" />
                       <span>Word (.docx)</span>
@@ -661,7 +661,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                         `${msg.translationData?.commercialTitle}\n\nPathway: ${msg.translationData?.gaPathway}\n\nAI-DRAFTED RESUME BULLETS — VERIFY BEFORE USE\nThese are AI starting drafts, not verified accomplishments. Replace every [bracketed placeholder] with your real facts before sending to an employer.\n\nBullets:\n${msg.translationData?.resumeBullets.map(b => `• ${b}`).join('\n')}`,
                         msg.id
                       )}
-                      className="inline-flex items-center gap-1 text-xs text-[#2B2B2B] hover:text-[#0B0F0E] px-2 py-1 rounded bg-[#F4EDE1] border border-[#2B2B2B]/30 transition-colors"
+                      className="inline-flex items-center gap-1 text-xs text-[#2B2B2B] hover:text-[#0E1512] px-2 py-1 rounded bg-[#F4EDE1] border border-[#2B2B2B]/30 transition-colors"
                     >
                       {copiedId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
                       <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
@@ -669,7 +669,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
 
                     <button
                       onClick={() => onNavigateMode('resume_builder')}
-                      className="inline-flex items-center gap-1 text-xs text-[#0B0F0E] font-bold px-2.5 py-1 rounded bg-[#C99A44]/30 border border-[#C99A44] transition-colors"
+                      className="inline-flex items-center gap-1 text-xs text-[#0E1512] font-bold px-2.5 py-1 rounded bg-[#C99A44]/30 border border-[#C99A44] transition-colors"
                     >
                       <span>Build Full Package (Mode 2)</span>
                       <ArrowRight className="w-3 h-3" />
@@ -682,7 +682,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                   <div className="text-[11px] font-mono font-bold text-[#2F4A3E] uppercase tracking-wider">
                     1. Commercial Alignment
                   </div>
-                  <div className="text-xl font-bold font-serif text-[#0B0F0E]">
+                  <div className="text-xl font-bold font-serif text-[#0E1512]">
                     {msg.translationData.commercialTitle}
                   </div>
                 </div>
@@ -750,7 +750,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
               <div className="w-full max-w-3xl bg-[#F4EDE1] text-[#2B2B2B] border-2 border-[#C99A44] rounded-2xl p-6 space-y-4 shadow-2xl">
                 <div className="flex items-center justify-between border-b border-[#2B2B2B]/20 pb-3">
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#C99A44] text-[#0B0F0E]">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#C99A44] text-[#0E1512]">
                       MODE 2
                     </span>
                     <span className="text-xs font-serif font-bold text-[#2B2B2B] uppercase tracking-wider">
@@ -760,7 +760,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => window.print()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0B0F0E] hover:bg-[#2B2B2B] text-[11px] font-bold text-[#F4EDE1] transition-colors shadow-sm"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0E1512] hover:bg-[#2B2B2B] text-[11px] font-bold text-[#F4EDE1] transition-colors shadow-sm"
                       title="Print or Save as PDF"
                     >
                       <Printer className="w-3.5 h-3.5" />
@@ -775,14 +775,14 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                     </button>
                     <button
                       onClick={() => generateFullPackageDocx(msg.packageData!)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#C99A44] hover:bg-[#C99A44]/90 text-[11px] font-bold text-[#0B0F0E] transition-colors shadow-sm"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#C99A44] hover:bg-[#C99A44]/90 text-[11px] font-bold text-[#0E1512] transition-colors shadow-sm"
                     >
                       <FileText className="w-3.5 h-3.5" />
                       <span>Word</span>
                     </button>
                     <button
                       onClick={() => onNavigateMode('resume_builder')}
-                      className="inline-flex items-center gap-1 text-xs text-[#0B0F0E] font-bold px-2.5 py-1 rounded bg-[#C99A44]/40 border border-[#C99A44] transition-colors"
+                      className="inline-flex items-center gap-1 text-xs text-[#0E1512] font-bold px-2.5 py-1 rounded bg-[#C99A44]/40 border border-[#C99A44] transition-colors"
                     >
                       <span>Open Builder</span>
                       <ArrowRight className="w-3 h-3" />
@@ -804,7 +804,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
 
                 {/* Cover letter snippet */}
                 <div className="p-4 rounded-xl bg-white/80 border border-[#2B2B2B]/15 text-xs space-y-1.5">
-                  <div className="font-bold text-[#0B0F0E] font-serif">
+                  <div className="font-bold text-[#0E1512] font-serif">
                     Targeted Cover Letter: To {msg.packageData.coverLetter.hiringManagerOrDepartment} ({msg.packageData.coverLetter.targetCompanyOrHospital})
                   </div>
                   <p className="text-[#2B2B2B] line-clamp-2">
@@ -819,7 +819,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
               <div className="w-full max-w-2xl bg-[#2F4A3E] border border-[#C99A44]/60 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
                 <div className="flex items-center justify-between border-b border-[#F4EDE1]/15 pb-3">
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#C99A44] text-[#0B0F0E] font-mono font-bold text-xs">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#C99A44] text-[#0E1512] font-mono font-bold text-xs">
                       MODE 4 • {msg.decisionNode.phase}
                     </span>
                     <span className="text-xs font-mono text-[#F4EDE1]">
@@ -841,9 +841,9 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                       key={opt.key}
                       id={`console-opt-${opt.key}`}
                       onClick={() => handleSelectDecisionOption(opt, msg.decisionNode!)}
-                      className="w-full text-left p-3.5 rounded-xl bg-[#0B0F0E]/70 hover:bg-[#0B0F0E] border border-[#F4EDE1]/15 hover:border-[#C99A44] transition-all flex items-start gap-3.5 group"
+                      className="w-full text-left p-3.5 rounded-xl bg-[#0E1512]/70 hover:bg-[#0E1512] border border-[#F4EDE1]/15 hover:border-[#C99A44] transition-all flex items-start gap-3.5 group"
                     >
-                      <span className="w-6 h-6 rounded-lg bg-[#2B2B2B] group-hover:bg-[#C99A44] group-hover:text-[#0B0F0E] text-[#C99A44] font-mono font-bold text-xs flex items-center justify-center shrink-0">
+                      <span className="w-6 h-6 rounded-lg bg-[#2B2B2B] group-hover:bg-[#C99A44] group-hover:text-[#0E1512] text-[#C99A44] font-mono font-bold text-xs flex items-center justify-center shrink-0">
                         {opt.key}
                       </span>
                       <span className="text-xs text-[#F4EDE1] group-hover:text-white leading-relaxed font-sans">
@@ -865,7 +865,7 @@ export const UnifiedConsole: React.FC<UnifiedConsoleProps> = ({
                 <div className="text-[#F4EDE1] font-semibold font-serif text-sm">
                   {msg.decisionResolution.choiceLabel}
                 </div>
-                <div className="p-3 rounded-xl bg-[#0B0F0E]/60 border border-[#F4EDE1]/15 space-y-1.5">
+                <div className="p-3 rounded-xl bg-[#0E1512]/60 border border-[#F4EDE1]/15 space-y-1.5">
                   <div className="text-[#F4EDE1]">
                     <strong className="text-[#C99A44]">Action Plan: </strong>
                     {msg.decisionResolution.actionGuidance}

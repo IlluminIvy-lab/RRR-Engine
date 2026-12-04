@@ -104,7 +104,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="bg-[#0B0F0E] border border-[#2B2B2B] rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-5 relative max-h-[90vh] flex flex-col">
+      <div className="bg-[#0E1512] border border-[#2B2B2B] rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-5 relative max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#2B2B2B]">
           <div className="space-y-1">
@@ -147,7 +147,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
                 setNewSessionName(defaultSuggestedName);
                 setIsCreatingNew(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs shadow-sm transition-colors"
             >
               <Save className="w-3.5 h-3.5" />
               <span>Save Current Session As...</span>
@@ -197,7 +197,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
               />
               <button
                 type="submit"
-                className="px-3.5 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors"
+                className="px-3.5 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors"
               >
                 Save
               </button>
@@ -249,7 +249,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRenameSubmit(session.id)}
-                            className="p-1 rounded bg-[#C99A44] text-[#0B0F0E]"
+                            className="p-1 rounded bg-[#C99A44] text-[#0E1512]"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
@@ -260,7 +260,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
                             {session.name}
                           </h4>
                           {isActive && (
-                            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#C99A44] text-[#0B0F0E]">
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#C99A44] text-[#0E1512]">
                               ACTIVE
                             </span>
                           )}
@@ -300,7 +300,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
                             onLoadSession(session);
                             onClose();
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs shadow-sm transition-colors"
+                          className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs shadow-sm transition-colors"
                         >
                           Load Session
                         </button>
@@ -383,7 +383,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowWipeConfirm(false)}
-                    className="px-3.5 py-2 rounded-xl text-xs text-[#F4EDE1]/80 hover:bg-[#0B0F0E]/40 border border-[#F4EDE1]/20 transition-colors"
+                    className="px-3.5 py-2 rounded-xl text-xs text-[#F4EDE1]/80 hover:bg-[#0E1512]/40 border border-[#F4EDE1]/20 transition-colors"
                   >
                     Cancel
                   </button>

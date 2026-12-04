@@ -12,6 +12,7 @@ import { SavedSessionsModal } from './components/SavedSessionsModal';
 import { ProfileSyncPanel } from './components/ProfileSyncPanel';
 import { AIAdvisorChat } from './components/AIAdvisorChat';
 import { EntryGate, ToolHome, EntryRoute } from './components/EntryGate';
+import { IntakeConversation, createEmptyIntakeState } from './components/IntakeConversation';
 import { 
   AppMode, 
   TranslationResult, 
@@ -20,30 +21,28 @@ import {
   TrackerStage, 
   DecisionHistoryEntry,
   AppExportData,
-  SavedSession
+  SavedSession,
+  IntakeProfileData,
+  CloudProfile,
 } from './types';
 import { translateCapabilityOffline, generateFullPackageOffline } from './utils/offlineEngine';
 import { normalizePackage } from './utils/provenance';
 
+const PROFILE_API = 'https://rrr-profiles-api.shawantonio.workers.dev';
+
 export default function App() {
   const [currentMode, setCurrentMode] = useState<AppMode>('unified');
-  // Redesign (spec §§2–4): the 'unified' first screen is three entry
-  // surfaces — the opening-question gate (State 1, new visitor), the
-  // tool home (baseline on skip; tailored in State 2, when a profile
-  // is unlocked this session), and the existing Unified Console.
   const hasProfileToken = () => {
     try { return !!sessionStorage.getItem('rrr_profile_token'); } catch { return false; }
   };
-  const hasProfileCode = () => {
-    try { return !!localStorage.getItem('rrr_profile_access_code'); } catch { return false; }
-  };
   const [profileUnlocked, setProfileUnlocked] = useState<boolean>(() => hasProfileToken());
-  const [entryView, setEntryView] = useState<'gate' | 'toolhome' | 'console'>(() => (hasProfileToken() ? 'toolhome' : 'gate'));
-  // Georgia Vault landing category: the gate's routing sets it to the
-  // tapped need's category; every other navigation path resets to 'All'.
+  const [entryView, setEntryView] = useState<'gate' | 'intake' | 'toolhome' | 'console'>(() => (hasProfileToken() ? 'toolhome' : 'gate'));
+  // Georgia Vault landing category: the intake plan's routing sets it to the
+  // recommended category; every other navigation path resets to 'All'.
   // vaultMountKey forces a remount so the Vault opens on that category.
   const [vaultInitialCategory, setVaultInitialCategory] = useState<string>('All');
   const [vaultMountKey, setVaultMountKey] = useState(0);
+  const [intakeExperiencePrefill, setIntakeExperiencePrefill] = useState<string>('');
 
   const goToVault = (category: string) => {
     setVaultInitialCategory(category);
@@ -51,8 +50,8 @@ export default function App() {
     setCurrentMode('georgia_vault');
   };
 
-  // Navigation wrapper: any route into the Vault other than the gate's
-  // need routing opens it unfiltered, exactly as before Slice 1.
+  // Navigation wrapper: any route into the Vault other than plan routing
+  // opens it unfiltered.
   const handleSelectMode = (mode: AppMode) => {
     if (mode === 'georgia_vault') {
       goToVault('All');
@@ -61,7 +60,10 @@ export default function App() {
     setCurrentMode(mode);
   };
 
-  const handleEntryRoute = (route: EntryRoute) => {
+  const handleEntryRoute = (route: EntryRoute, prefillExperience?: string) => {
+    if (prefillExperience) {
+      setIntakeExperiencePrefill(prefillExperience);
+    }
     if (route.kind === 'vault') {
       goToVault(route.category);
       return;
@@ -178,6 +180,18 @@ export default function App() {
   });
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
+  // 6. Conversational Intake State (saved immediately offline + synced to profile)
+  const [intakeState, setIntakeState] = useState<IntakeProfileData>(() => {
+    try {
+      const saved = localStorage.getItem('rrr_intake_state');
+      if (saved) {
+        const parsed = JSON.parse(saved) as IntakeProfileData;
+        if (parsed && Array.isArray(parsed.messages)) return parsed;
+      }
+    } catch {}
+    return createEmptyIntakeState();
+  });
+
   // Save changes to localStorage
   useEffect(() => {
     try {
@@ -212,6 +226,74 @@ export default function App() {
       localStorage.setItem('rrr_saved_sessions', JSON.stringify(savedSessions));
     } catch {}
   }, [savedSessions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('rrr_intake_state', JSON.stringify(intakeState));
+    } catch {}
+  }, [intakeState]);
+
+  const syncIntakeToServerProfile = async (nextIntake: IntakeProfileData) => {
+    let tok: string | null = null;
+    try {
+      tok = sessionStorage.getItem('rrr_profile_token');
+    } catch {}
+    if (!tok || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+
+    try {
+      const meResp = await fetch(`${PROFILE_API}/profiles/me`, {
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (!meResp.ok) return;
+      const meData = await meResp.json();
+      if (meData.mustResetPin) return;
+      const existing = (meData.profile || {}) as Partial<CloudProfile>;
+      const now = new Date().toISOString();
+      const existingNeeds = existing.needs || [];
+      const mergedNeeds =
+        existingNeeds.length > 0
+          ? existingNeeds
+          : nextIntake.extracted.needs.map((n) => ({
+              need: n.need,
+              urgency: n.urgency,
+              status: n.status,
+              updatedAt: now,
+            }));
+      const mergedAnswers =
+        existing.assessmentAnswers && existing.assessmentAnswers.length > 0
+          ? existing.assessmentAnswers
+          : mergedNeeds.map((n) => ({ need: n.need, answeredAt: now }));
+
+      const updatedProfile: CloudProfile = {
+        version: 1,
+        displayName: existing.displayName || nextIntake.extracted.displayName || '',
+        assessmentAnswers: mergedAnswers,
+        needs: mergedNeeds,
+        work: {
+          version: existing.work?.version || '1.0',
+          exportedAt: now,
+          lastTranslation: currentTranslation,
+          applicationPackages,
+          trackerItems,
+          decisionHistory,
+          intake: nextIntake,
+        },
+        intake: nextIntake,
+        updatedAt: now,
+      };
+
+      await fetch(`${PROFILE_API}/profiles/me`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ profile: updatedProfile }),
+      });
+    } catch {}
+  };
+
+  const handleUpdateIntake = (nextIntake: IntakeProfileData) => {
+    setIntakeState(nextIntake);
+    syncIntakeToServerProfile(nextIntake);
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -377,6 +459,7 @@ export default function App() {
       localStorage.removeItem('rrr_application_packages');
       localStorage.removeItem('rrr_tracker_items');
       localStorage.removeItem('rrr_decision_history');
+      localStorage.removeItem('rrr_intake_state');
       if (includeSavedSessions) {
         localStorage.removeItem('rrr_saved_sessions');
       }
@@ -385,6 +468,8 @@ export default function App() {
     setApplicationPackages([]);
     setTrackerItems([]);
     setDecisionHistory([]);
+    setIntakeState(createEmptyIntakeState());
+    setIntakeExperiencePrefill('');
     if (includeSavedSessions) {
       setSavedSessions([]);
       setActiveSessionId(null);
@@ -405,7 +490,10 @@ export default function App() {
     if (data.decisionHistory && Array.isArray(data.decisionHistory)) {
       setDecisionHistory(data.decisionHistory);
     }
-    showToast('Session restored successfully from JSON backup');
+    if (data.intake && Array.isArray(data.intake.messages)) {
+      setIntakeState(data.intake);
+    }
+    showToast('Session restored successfully');
   };
 
   // Session Management Handlers (Change 6)
@@ -509,6 +597,18 @@ export default function App() {
           : null,
         urgentAction: urgentTrackerItem ? () => handleSelectMode('tracker') : null,
         inProgress: [
+          ...(intakeState.plan || intakeState.messages.some((m) => m.sender === 'user')
+            ? [{
+                label: intakeState.plan ? 'Starting plan & intake' : 'Intake conversation',
+                detail: intakeState.plan
+                  ? `${intakeState.plan.steps.length} step${intakeState.plan.steps.length === 1 ? '' : 's'} — tap to reopen.`
+                  : 'Conversation in progress — tap to continue.',
+                action: () => {
+                  setCurrentMode('unified');
+                  setEntryView('intake');
+                },
+              }]
+            : []),
           ...(currentTranslation
             ? [{
                 label: 'Capability translation',
@@ -536,7 +636,7 @@ export default function App() {
     : null;
 
   return (
-    <div className="relative min-h-screen bg-[#0B0F0E] text-[#F4EDE1] flex flex-col font-sans selection:bg-[#C99A44] selection:text-[#0B0F0E]">
+    <div className="relative min-h-screen bg-[#0E1512] text-[#F4EDE1] flex flex-col font-sans selection:bg-[#C99A44] selection:text-[#0E1512]">
       {/* The Gold Path (design mix, Dec 2, 2026 — app-wide): one long
           gold line down the left side of every screen, with node dots.
           Purely decorative; content keeps its normal padding. */}
@@ -572,17 +672,14 @@ export default function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
         {currentMode === 'unified' && entryView === 'gate' && (
           <EntryGate
-            onRoute={handleEntryRoute}
-            onShowTools={() => setEntryView('toolhome')}
-            onVoice={() => setEntryView('console')}
-            onUnlock={() => setIsSavedSessionsOpen(true)}
-            hasProfileOnDevice={hasProfileCode()}
+            onBegin={() => setEntryView('intake')}
+            onContinue={() => setIsSavedSessionsOpen(true)}
           />
         )}
 
         {currentMode === 'unified' && entryView !== 'gate' && (
           <>
-            {/* Way back to the entry screen from the tool home / console.
+            {/* Way back to the entry screen from intake / tool home / console.
                 The PageNavigationBar is hidden in 'unified' mode, so these
                 entry surfaces carry their own Home link. */}
             <div className="max-w-3xl mx-auto w-full pb-3">
@@ -594,6 +691,17 @@ export default function App() {
                 ← Home
               </button>
             </div>
+
+            {entryView === 'intake' && (
+              <IntakeConversation
+                intake={intakeState}
+                onUpdateIntake={handleUpdateIntake}
+                onRouteStep={handleEntryRoute}
+                onBrowseTools={() => setEntryView('toolhome')}
+                onOpenProfile={() => setIsSavedSessionsOpen(true)}
+                profileUnlocked={profileUnlocked}
+              />
+            )}
 
             {entryView === 'toolhome' && (
               <ToolHome
@@ -654,6 +762,7 @@ export default function App() {
             isLoading={isLoading}
             onSendToDecisionTree={() => setCurrentMode('decision_tree')}
             onClearTranslation={handleClearTranslation}
+            initialExperience={intakeExperiencePrefill || intakeState.extracted.rawExperience || undefined}
           />
         )}
 
@@ -730,12 +839,16 @@ export default function App() {
         isOpen={isSavedSessionsOpen}
         onClose={() => {
           setIsSavedSessionsOpen(false);
-          // If a profile was unlocked inside the panel, the first
-          // screen becomes the tailored home (State 2, spec §2).
+          // If a profile was unlocked inside the panel, resume where the person left off
           if (hasProfileToken()) {
             setProfileUnlocked(true);
             setCurrentMode('unified');
-            setEntryView('toolhome');
+            const hasIncompleteIntake =
+              intakeState.messages.some((m) => m.sender === 'user') &&
+              !intakeState.completed &&
+              !currentTranslation &&
+              applicationPackages.length === 0;
+            setEntryView(hasIncompleteIntake ? 'intake' : 'toolhome');
           } else {
             setProfileUnlocked(false);
           }
@@ -759,7 +872,9 @@ export default function App() {
             applicationPackages={applicationPackages}
             trackerItems={trackerItems}
             decisionHistory={decisionHistory}
+            intake={intakeState}
             onLoadProfileWork={handleImportData}
+            onLoadIntake={(loadedIntake) => setIntakeState(loadedIntake)}
             showToast={showToast}
           />
         }
@@ -785,7 +900,7 @@ export default function App() {
       )}
 
       {/* Print Stylesheet Clean Header for Direct Printing */}
-      <footer className="border-t border-[#F4EDE1]/15 bg-[#0B0F0E] py-4 text-center text-xs font-mono text-[#F4EDE1]/60 print:hidden">
+      <footer className="border-t border-[#F4EDE1]/15 bg-[#0E1512] py-4 text-center text-xs font-mono text-[#F4EDE1]/60 print:hidden">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span><a href="https://rrr-landing.onrender.com" className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors">RealReentryRegister™</a> — Reentry Tools, All in One Place • Georgia</span>
           <span className="text-[#C99A44]">Make the system visible. Make the path clearer.</span>

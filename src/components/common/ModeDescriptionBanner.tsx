@@ -132,10 +132,10 @@ export const ModeDescriptionBanner: React.FC<ModeDescriptionBannerProps> = ({
 
   return (
     <div
-      className={`bg-[#0B0F0E] border border-[#2B2B2B] rounded-xl overflow-hidden shadow-sm transition-all ${className}`}
+      className={`bg-[#0E1512] border border-[#2B2B2B] rounded-xl overflow-hidden shadow-sm transition-all ${className}`}
     >
       {/* Header bar */}
-      <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-gradient-to-r from-[#0B0F0E] via-[#1C2621]/40 to-[#0B0F0E]">
+      <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-[#0E1512]">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#C99A44]/15 text-[#C99A44] border border-[#C99A44]/30 whitespace-nowrap shrink-0">
@@ -184,7 +184,7 @@ export const ModeDescriptionBanner: React.FC<ModeDescriptionBannerProps> = ({
           {/* 2-Column Grid: Inputs Accepted & Outputs Produced */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
             {/* Column 1: Inputs Accepted */}
-            <div className="p-3.5 rounded-lg bg-[#0B0F0E] border border-[#2B2B2B] space-y-2">
+            <div className="p-3.5 rounded-lg bg-[#0E1512] border border-[#2B2B2B] space-y-2">
               <div className="text-xs font-mono font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5 text-sky-400" />
                 <span>What you give it:</span>
@@ -200,7 +200,7 @@ export const ModeDescriptionBanner: React.FC<ModeDescriptionBannerProps> = ({
             </div>
 
             {/* Column 2: Outputs Produced */}
-            <div className="p-3.5 rounded-lg bg-[#0B0F0E] border border-[#2B2B2B] space-y-2">
+            <div className="p-3.5 rounded-lg bg-[#0E1512] border border-[#2B2B2B] space-y-2">
               <div className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                 <span>What you get:</span>

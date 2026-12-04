@@ -5,6 +5,7 @@ import {
   CloudProfile,
   DecisionHistoryEntry,
   FullApplicationPackage,
+  IntakeProfileData,
   NeedStatus,
   NeedUrgency,
   ProfileNeedKey,
@@ -35,7 +36,9 @@ interface ProfileSyncPanelProps {
   applicationPackages: FullApplicationPackage[];
   trackerItems: TrackerItem[];
   decisionHistory: DecisionHistoryEntry[];
+  intake?: IntakeProfileData | null;
   onLoadProfileWork: (data: AppExportData) => void;
+  onLoadIntake?: (intake: IntakeProfileData) => void;
   showToast: (msg: string) => void;
 }
 
@@ -44,17 +47,27 @@ interface LoadedProfileState {
   needs: { need: ProfileNeedKey; urgency: NeedUrgency; status: NeedStatus }[];
   answers: { need: ProfileNeedKey; answeredAt: string }[];
   work: AppExportData | null;
+  intake: IntakeProfileData | null;
   updatedAt: string | null;
 }
 
-const emptyLoaded = (): LoadedProfileState => ({ displayName: '', needs: [], answers: [], work: null, updatedAt: null });
+const emptyLoaded = (): LoadedProfileState => ({
+  displayName: '',
+  needs: [],
+  answers: [],
+  work: null,
+  intake: null,
+  updatedAt: null,
+});
 
 export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
   currentTranslation,
   applicationPackages,
   trackerItems,
   decisionHistory,
+  intake,
   onLoadProfileWork,
+  onLoadIntake,
   showToast,
 }) => {
   const [accessCode, setAccessCode] = useState<string | null>(() => {
@@ -106,16 +119,18 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
   };
 
   const applyProfile = (profile: Partial<CloudProfile>, updatedAt: string | null) => {
+    const resolvedIntake = profile.intake || profile.work?.intake || null;
     setLoaded({
       displayName: profile.displayName || '',
       needs: (profile.needs || []).map((n) => ({ need: n.need, urgency: n.urgency, status: n.status })),
       answers: profile.assessmentAnswers || [],
       work: profile.work || null,
+      intake: resolvedIntake,
       updatedAt,
     });
   };
 
-  const fetchProfile = async (tok: string) => {
+  const fetchProfile = async (tok: string, restoreOnLoad = false) => {
     const resp = await fetch(`${PROFILE_API}/profiles/me`, {
       headers: { Authorization: `Bearer ${tok}` },
     });
@@ -127,7 +142,13 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     if (!resp.ok) throw new Error('Could not load your profile. Please try again.');
     const data = await resp.json();
     if (data.mustResetPin) setMustResetPin(true);
-    applyProfile(data.profile || {}, data.updatedAt || null);
+    const prof = (data.profile || {}) as Partial<CloudProfile>;
+    applyProfile(prof, data.updatedAt || null);
+    if (restoreOnLoad) {
+      if (prof.work) onLoadProfileWork(prof.work);
+      const resolvedIntake = prof.intake || prof.work?.intake || null;
+      if (resolvedIntake && onLoadIntake) onLoadIntake(resolvedIntake);
+    }
   };
 
   // On open, if a session token survives, refresh the profile from the server.
@@ -151,20 +172,30 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     }
     setBusy(true);
     try {
+      const now = new Date().toISOString();
+      const intakeNeeds = (intake?.extracted?.needs || []).map((n) => ({
+        need: n.need,
+        urgency: n.urgency,
+        status: n.status,
+        updatedAt: now,
+      }));
+      const intakeAnswers = intakeNeeds.map((n) => ({ need: n.need, answeredAt: now }));
       const starter: Partial<CloudProfile> = {
         version: 1,
-        displayName: loaded.displayName,
-        assessmentAnswers: [],
-        needs: [],
+        displayName: loaded.displayName || intake?.extracted?.displayName || '',
+        assessmentAnswers: intakeAnswers,
+        needs: intakeNeeds,
         work: {
           version: '1.0',
-          exportedAt: new Date().toISOString(),
+          exportedAt: now,
           lastTranslation: currentTranslation,
           applicationPackages,
           trackerItems,
           decisionHistory,
+          ...(intake ? { intake } : {}),
         },
-        updatedAt: new Date().toISOString(),
+        ...(intake ? { intake } : {}),
+        updatedAt: now,
       };
       const resp = await fetch(`${PROFILE_API}/profiles`, {
         method: 'POST',
@@ -211,7 +242,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
       setUnlockPin('');
       setUnlockCode('');
       setShowUnlockForm(false);
-      await fetchProfile(data.token);
+      await fetchProfile(data.token, true);
       showToast('Profile unlocked on this device');
     } catch (err: any) {
       setError(err.message || 'Access code or PIN not recognized.');
@@ -241,7 +272,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
       setShowRecoverForm(false);
       setMustResetPin(true);
       setRecoveredCodes({ accessCode: data.accessCode, recoveryCode: data.recoveryCode });
-      await fetchProfile(data.token);
+      await fetchProfile(data.token, true);
       showToast('Recovery worked — now set a new PIN');
     } catch (err: any) {
       setError(err.message || 'Recovery code not recognized.');
@@ -297,15 +328,25 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     setBusy(true);
     try {
       const now = new Date().toISOString();
-      const answers = loaded.needs.map((n) => {
+      const effectiveIntake = intake || loaded.intake || undefined;
+      const mergedNeeds =
+        loaded.needs.length > 0
+          ? loaded.needs.map((n) => ({ ...n, updatedAt: now }))
+          : (effectiveIntake?.extracted?.needs || []).map((n) => ({
+              need: n.need,
+              urgency: n.urgency,
+              status: n.status,
+              updatedAt: now,
+            }));
+      const answers = mergedNeeds.map((n) => {
         const prior = loaded.answers.find((a) => a.need === n.need);
         return { need: n.need, answeredAt: prior ? prior.answeredAt : now };
       });
       const profile: CloudProfile = {
         version: 1,
-        displayName: loaded.displayName.trim(),
+        displayName: loaded.displayName.trim() || effectiveIntake?.extracted?.displayName || '',
         assessmentAnswers: answers,
-        needs: loaded.needs.map((n) => ({ ...n, updatedAt: now })),
+        needs: mergedNeeds,
         work: {
           version: '1.0',
           exportedAt: now,
@@ -313,7 +354,9 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
           applicationPackages,
           trackerItems,
           decisionHistory,
+          ...(effectiveIntake ? { intake: effectiveIntake } : {}),
         },
+        ...(effectiveIntake ? { intake: effectiveIntake } : {}),
         updatedAt: now,
       };
       const resp = await fetch(`${PROFILE_API}/profiles/me`, {
@@ -333,7 +376,12 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         return;
       }
       if (!resp.ok) throw new Error(data.error || 'Could not save your profile.');
-      setLoaded((prev) => ({ ...prev, answers, updatedAt: data.updatedAt || now }));
+      setLoaded((prev) => ({
+        ...prev,
+        answers,
+        intake: effectiveIntake || prev.intake,
+        updatedAt: data.updatedAt || now,
+      }));
       showToast('Profile saved — it will be there on any device');
     } catch (err: any) {
       setError(err.message || 'Could not save your profile.');
@@ -343,11 +391,13 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
   };
 
   const handleLoadWork = () => {
-    if (!loaded.work) {
+    if (!loaded.work && !loaded.intake) {
       setError('This profile has no saved work in it yet. Save from the device that has your work first.');
       return;
     }
-    onLoadProfileWork(loaded.work);
+    if (loaded.work) onLoadProfileWork(loaded.work);
+    const resolvedIntake = loaded.intake || loaded.work?.intake || null;
+    if (resolvedIntake && onLoadIntake) onLoadIntake(resolvedIntake);
     showToast('Profile work loaded onto this device');
   };
 
@@ -396,7 +446,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         <h4 className="text-sm font-bold text-[#F4EDE1] font-serif">Saved profile — works on any device</h4>
       </div>
       <p className="text-xs text-[#F4EDE1]/80 leading-relaxed">
-        A profile is saved on our server, not just this phone. Open it on any phone or computer with your
+        A profile is saved on the RealReentryRegister server, not just this phone. Open it on any phone or computer with your
         access code and PIN, and your answers, needs, and work are there.
       </p>
 
@@ -434,7 +484,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
           <button
             type="button"
             onClick={() => setJustCreated(null)}
-            className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors"
+            className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors"
           >
             I wrote them down
           </button>
@@ -465,7 +515,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors disabled:opacity-50"
                 >
                   <Unlock className="w-3.5 h-3.5" />
                   <span>{busy ? 'Unlocking…' : 'Unlock my profile'}</span>
@@ -510,7 +560,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors disabled:opacity-50"
                 >
                   <Unlock className="w-3.5 h-3.5" />
                   <span>{busy ? 'Unlocking…' : 'I have a profile — unlock it'}</span>
@@ -598,7 +648,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors disabled:opacity-50"
                 >
                   <LifeBuoy className="w-3.5 h-3.5" />
                   <span>{busy ? 'Checking…' : 'Recover my profile'}</span>
@@ -672,7 +722,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors disabled:opacity-50"
               >
                 <Lock className="w-3.5 h-3.5" />
                 <span>{busy ? 'Setting…' : 'Set my new PIN'}</span>
@@ -704,7 +754,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setRecoveredCodes(null)}
-                className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors"
+                className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors"
               >
                 I wrote them down
               </button>
@@ -712,7 +762,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
           )}
 
           <div>
-            <label className={labelCls} htmlFor="profile-display-name">How should we address you? (optional)</label>
+            <label className={labelCls} htmlFor="profile-display-name">Preferred name or nickname (optional)</label>
             <input
               id="profile-display-name"
               type="text"
@@ -735,7 +785,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                     onClick={() => toggleNeed(opt.key)}
                     className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors min-h-[44px] ${
                       selected
-                        ? 'bg-[#C99A44] text-[#0B0F0E] border-[#C99A44] font-bold'
+                        ? 'bg-[#C99A44] text-[#0E1512] border-[#C99A44] font-bold'
                         : 'bg-black/50 text-[#F4EDE1]/80 border-[#2B2B2B] hover:border-[#F4EDE1]/40'
                     }`}
                   >
@@ -779,7 +829,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
               type="button"
               onClick={handleSave}
               disabled={busy}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors disabled:opacity-50"
             >
               <CloudUpload className="w-3.5 h-3.5" />
               <span>{busy ? 'Saving…' : 'Save profile (with my work on this device)'}</span>
@@ -787,7 +837,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
             <button
               type="button"
               onClick={handleLoadWork}
-              disabled={busy || !loaded.work}
+              disabled={busy || (!loaded.work && !loaded.intake)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-[#F4EDE1] text-xs font-medium border border-[#2B2B2B] transition-colors disabled:opacity-50"
               title="Replace the work on this device with the work saved in your profile"
             >

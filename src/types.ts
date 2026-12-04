@@ -242,6 +242,47 @@ export interface ProfileNeedState {
   updatedAt: string; // ISO date this need last changed
 }
 
+export interface IntakeMessage {
+  id: string;
+  sender: 'assistant' | 'user';
+  text: string;
+  timestamp: string;
+}
+
+export interface IntakeNeedSummary {
+  need: ProfileNeedKey;
+  urgency: NeedUrgency;
+  status: NeedStatus;
+  summary: string;
+}
+
+export interface IntakePlanStep {
+  title: string;
+  detail: string;
+  routeMode: 'georgia_vault' | 'translator' | 'resume_builder' | 'tracker' | 'decision_tree';
+  vaultCategory?: string;
+}
+
+export interface IntakePlan {
+  summary: string;
+  steps: IntakePlanStep[];
+  createdAt: string;
+}
+
+export interface IntakeProfileData {
+  messages: IntakeMessage[];
+  extracted: {
+    displayName: string;
+    rawExperience: string;
+    targetRoleOrGoal: string;
+    completedSteps: string[];
+    needs: IntakeNeedSummary[];
+  };
+  plan: IntakePlan | null;
+  completed: boolean;
+  updatedAt: string;
+}
+
 export interface CloudProfile {
   version: 1;
   /** Session preference only: how the person wants to be addressed. */
@@ -251,6 +292,8 @@ export interface CloudProfile {
   /** Work products and their state: the app's own work record, which
    *  already carries Section 9 claim-verification states per line. */
   work: AppExportData;
+  /** Conversational intake answers, learnings, and starting plan. */
+  intake?: IntakeProfileData;
   updatedAt: string;
 }
 
@@ -262,4 +305,5 @@ export interface AppExportData {
   applicationPackages: FullApplicationPackage[];
   trackerItems: TrackerItem[];
   decisionHistory: DecisionHistoryEntry[];
+  intake?: IntakeProfileData;
 }

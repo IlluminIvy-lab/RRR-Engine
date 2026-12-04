@@ -519,6 +519,160 @@ Translate the following duties or experience into MODE 1 Output format:
   });
 
   // -------------------------------------------------------------
+  // CONVERSATIONAL INTAKE & STARTING PLAN ENDPOINT
+  // -------------------------------------------------------------
+  app.post('/api/intake-conversation', async (req, res) => {
+    const { messages, forcePlan } = req.body || {};
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: 'Conversation messages are required.' });
+    }
+
+    const sanitizedMessages = messages
+      .filter(
+        (m: any) =>
+          m &&
+          (m.sender === 'user' || m.sender === 'assistant') &&
+          typeof m.text === 'string' &&
+          m.text.trim().length > 0
+      )
+      .map((m: any) => ({
+        sender: m.sender as 'user' | 'assistant',
+        text: m.text.trim().slice(0, 4000),
+      }));
+
+    const userTurns = sanitizedMessages.filter((m) => m.sender === 'user');
+    if (userTurns.length === 0) {
+      return res.status(400).json({ error: 'At least one user reply is required.' });
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
+    }
+
+    const INTAKE_MODEL = process.env.GEMINI_INTAKE_MODEL || 'gemini-4-hydrogen';
+    const transcript = sanitizedMessages
+      .map((m) => `${m.sender === 'user' ? 'PERSON' : 'INTAKE'}: ${m.text}`)
+      .join('\n\n');
+
+    const systemInstruction = `You run the intake conversation for RealReentryRegister (always written as one word: RealReentryRegister) in Georgia.
+
+HARD COPY RULES:
+- Never use "we", "our", "us", or "let's" anywhere in any field.
+- Write in plain, direct third-person or passive language.
+- No coaching jargon, no invented statistics, no hype or sales language, no emojis.
+- Anti-fabrication: treat ONLY what the person stated as true. Never invent employers, dates, documents, skills, wages, or steps they did not state.
+
+CONVERSATION RULES:
+1. "reflection": Reflect back briefly and clearly what was understood from the person's latest words and overall situation. Stick strictly to what they said.
+2. Ask ONE clarifying question at a time ("nextQuestion") to fill gaps about immediate stability (housing, food, ID/vital records, transit, money) vs. what steps are already done vs. work background/goals.
+3. Keep clarifying until there is enough to build an honest, ordered starting plan — OR if the person already gave comprehensive answers, OR after 3+ user replies, OR when "Force plan now" is true.
+4. When not ready yet (readyForPlan = false): provide "reflection" and ONE clear "nextQuestion", and leave "plan.summary" as "" and "plan.steps" as [].
+5. When ready (readyForPlan = true): set "nextQuestion" to "", and build "plan" with:
+   - "summary": concise overview grounded strictly in what the person shared.
+   - "steps": 2 to 5 ordered steps prioritized urgent-needs-first (housing, food, paperwork/ID, transit, money before work tools). Each step routes into one existing tool via "routeMode":
+     * "georgia_vault" -> MUST include exact "vaultCategory" from: "Housing & Support", "Food Assistance", "Vital Records & DDS", "Transit & Mobility", "Second Chance Banking", "Employment & Job Placement", "Apprenticeships & Trades", "Legal Aid", "Healthcare".
+     * "decision_tree" -> step-by-step ID/housing/transit/banking sequencing.
+     * "translator" -> turn institutional/life work duties into employer language.
+     * "resume_builder" -> build a resume and cover letter.
+     * "tracker" -> track job applications or employer targets.
+6. "extracted": capture only stated facts:
+   - "displayName": name/nickname only if given, else "".
+   - "rawExperience": concise summary of work/skills/duties stated by the person, else "".
+   - "targetRoleOrGoal": job or goal stated, else "".
+   - "completedSteps": list of steps the person already completed, else [].
+   - "needs": array of { need: "sleep"|"food"|"transport"|"work"|"paperwork"|"money"|"other", urgency: "urgent"|"soon"|"later", status: "open"|"in_progress"|"met", summary: string }.`;
+
+    try {
+      const response = await ai.models.generateContent({
+        model: INTAKE_MODEL,
+        contents: `Force plan now: ${Boolean(forcePlan)}\nUser turns so far: ${userTurns.length}\n\nCONVERSATION SO FAR:\n${transcript}`,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reflection: { type: Type.STRING },
+              nextQuestion: { type: Type.STRING },
+              readyForPlan: { type: Type.BOOLEAN },
+              extracted: {
+                type: Type.OBJECT,
+                properties: {
+                  displayName: { type: Type.STRING },
+                  rawExperience: { type: Type.STRING },
+                  targetRoleOrGoal: { type: Type.STRING },
+                  completedSteps: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  needs: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        need: {
+                          type: Type.STRING,
+                          enum: ['sleep', 'food', 'transport', 'work', 'paperwork', 'money', 'other'],
+                        },
+                        urgency: {
+                          type: Type.STRING,
+                          enum: ['urgent', 'soon', 'later'],
+                        },
+                        status: {
+                          type: Type.STRING,
+                          enum: ['open', 'in_progress', 'met'],
+                        },
+                        summary: { type: Type.STRING },
+                      },
+                      required: ['need', 'urgency', 'status', 'summary'],
+                    },
+                  },
+                },
+                required: ['displayName', 'rawExperience', 'targetRoleOrGoal', 'completedSteps', 'needs'],
+              },
+              plan: {
+                type: Type.OBJECT,
+                properties: {
+                  summary: { type: Type.STRING },
+                  steps: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        title: { type: Type.STRING },
+                        detail: { type: Type.STRING },
+                        routeMode: {
+                          type: Type.STRING,
+                          enum: ['georgia_vault', 'translator', 'resume_builder', 'tracker', 'decision_tree'],
+                        },
+                        vaultCategory: { type: Type.STRING },
+                      },
+                      required: ['title', 'detail', 'routeMode', 'vaultCategory'],
+                    },
+                  },
+                },
+                required: ['summary', 'steps'],
+              },
+            },
+            required: ['reflection', 'nextQuestion', 'readyForPlan', 'extracted', 'plan'],
+          },
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      if (!rawText) {
+        return res.status(502).json({ error: 'Intake assistant returned an empty response.' });
+      }
+      const parsed = JSON.parse(rawText);
+      return res.json(parsed);
+    } catch (error) {
+      console.error('Gemini intake conversation error:', error);
+      return res.status(502).json({ error: 'Could not reach the intake service. Please try again.' });
+    }
+  });
+
+  // -------------------------------------------------------------
   // VITE MIDDLEWARE OR STATIC ASSET SERVING & SPA FALLBACK
   // -------------------------------------------------------------
   if (process.env.NODE_ENV !== 'production') {
@@ -529,8 +683,40 @@ Translate the following duties or experience into MODE 1 Output format:
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve('dist');
-    app.use(express.static(distPath));
+    const noCacheHeaders = (res: express.Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    };
+    const noCacheFiles = new Set([
+      '/sw.js',
+      '/index.html',
+      '/manifest.json',
+      '/icon.svg',
+      '/favicon.ico',
+      '/apple-touch-icon.png',
+      '/pwa-192x192.png',
+      '/pwa-512x512.png',
+      '/pwa-maskable-512x512.png',
+    ]);
+
+    app.use('/assets', express.static(path.join(distPath, 'assets'), {
+      maxAge: '1y',
+      immutable: true,
+    }));
+
+    app.use(express.static(distPath, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        const rel = '/' + path.relative(distPath, filePath).replace(/\\/g, '/');
+        if (noCacheFiles.has(rel)) {
+          noCacheHeaders(res);
+        }
+      },
+    }));
+
     app.get('*', (req, res) => {
+      noCacheHeaders(res);
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

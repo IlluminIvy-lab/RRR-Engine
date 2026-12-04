@@ -286,7 +286,7 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
   return (
     <div className="max-w-5xl mx-auto space-y-5 w-full">
       {/* Header Banner */}
-      <div className="bg-[#0B0F0E] border border-sky-800/40 rounded-xl p-5 shadow-sm relative overflow-hidden">
+      <div className="bg-[#0E1512] border border-sky-800/40 rounded-xl p-5 shadow-sm relative overflow-hidden">
         <div className="absolute top-0 right-0 w-32 h-32 bg-sky-500/5 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none"></div>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
@@ -335,7 +335,7 @@ Ask me what your bullet points mean, how to talk about your skills with a hiring
       </div>
 
       {/* Chat Messages Log */}
-      <div className="bg-[#0B0F0E] border border-[#2B2B2B] rounded-xl p-4 sm:p-6 min-h-[380px] max-h-[520px] overflow-y-auto space-y-4">
+      <div className="bg-[#0E1512] border border-[#2B2B2B] rounded-xl p-4 sm:p-6 min-h-[380px] max-h-[520px] overflow-y-auto space-y-4">
         {messages.map((msg) => (
           <div
             key={msg.id}

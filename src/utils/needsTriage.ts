@@ -151,7 +151,7 @@ export function buildTriageMessage(needs: DetectedNeed[]): string {
   const vaultLines = needs
     .map((n) => `• Georgia Resource Vault → "${n.vaultCategory}" — listings with phone numbers and addresses.`)
     .join('\n');
-  return `Before jobs — let's deal with the urgent basics first.
+  return `Before jobs — deal with the urgent basics first.
 
 From what you just wrote, these need attention before any job search:
 ${list}

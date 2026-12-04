@@ -1,0 +1,652 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  AlertCircle,
+  CheckCircle2,
+  Compass,
+  KeyRound,
+  Landmark,
+  Layers,
+  ListTodo,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Send,
+  Sparkles,
+} from 'lucide-react';
+import {
+  IntakeMessage,
+  IntakeNeedSummary,
+  IntakePlan,
+  IntakePlanStep,
+  IntakeProfileData,
+} from '../types';
+import { detectUrgentNeeds } from '../utils/needsTriage';
+import { useSpeechRecognition } from '../utils/useSpeechRecognition';
+import { EntryRoute } from './EntryGate';
+
+export const INITIAL_INTAKE_QUESTION =
+  'Say in plain words where things stand right now — a place to sleep, food, ID, getting around, money, or work — and what steps have already been taken.';
+
+export function createEmptyIntakeState(): IntakeProfileData {
+  const now = new Date().toISOString();
+  return {
+    messages: [
+      {
+        id: 'intake-opening',
+        sender: 'assistant',
+        text: INITIAL_INTAKE_QUESTION,
+        timestamp: now,
+      },
+    ],
+    extracted: {
+      displayName: '',
+      rawExperience: '',
+      targetRoleOrGoal: '',
+      completedSteps: [],
+      needs: [],
+    },
+    plan: null,
+    completed: false,
+    updatedAt: now,
+  };
+}
+
+interface IntakeApiResponse {
+  reflection: string;
+  nextQuestion: string;
+  readyForPlan: boolean;
+  extracted: {
+    displayName: string;
+    rawExperience: string;
+    targetRoleOrGoal: string;
+    completedSteps: string[];
+    needs: IntakeNeedSummary[];
+  };
+  plan: {
+    summary: string;
+    steps: IntakePlanStep[];
+  };
+}
+
+const TOOL_LABELS: Record<IntakePlanStep['routeMode'], string> = {
+  georgia_vault: 'Open Georgia Resource Vault',
+  translator: 'Open Capability Translator',
+  resume_builder: 'Open Resume & Cover Letter Builder',
+  tracker: 'Open Job Application Tracker',
+  decision_tree: 'Open Decision Tree',
+};
+
+const TOOL_ICONS: Record<IntakePlanStep['routeMode'], React.ReactNode> = {
+  georgia_vault: <Landmark className="w-4 h-4 text-[#C99A44]" />,
+  translator: <Sparkles className="w-4 h-4 text-[#C99A44]" />,
+  resume_builder: <Layers className="w-4 h-4 text-[#C99A44]" />,
+  tracker: <ListTodo className="w-4 h-4 text-[#C99A44]" />,
+  decision_tree: <Compass className="w-4 h-4 text-[#C99A44]" />,
+};
+
+function buildOfflineIntakeResponse(
+  messages: IntakeMessage[],
+  forcePlan: boolean
+): IntakeApiResponse {
+  const userTexts = messages.filter((m) => m.sender === 'user').map((m) => m.text);
+  const combined = userTexts.join('\n');
+  const urgent = detectUrgentNeeds(combined);
+  const needs: IntakeNeedSummary[] = urgent.map((u) => ({
+    need:
+      u.category === 'housing'
+        ? 'sleep'
+        : u.category === 'id_documents'
+          ? 'paperwork'
+          : u.category === 'transportation'
+            ? 'transport'
+            : u.category === 'food'
+              ? 'food'
+              : 'money',
+    urgency: u.urgency <= 2 ? 'urgent' : 'soon',
+    status: 'open',
+    summary: u.label,
+  }));
+
+  const shouldBuildPlan = forcePlan || userTexts.length >= 2;
+
+  if (!shouldBuildPlan) {
+    const noted = urgent.length > 0
+      ? `Noted right now: ${urgent.map((u) => u.label).join('; ')}.`
+      : 'Noted what was shared so far.';
+    return {
+      reflection: noted,
+      nextQuestion:
+        'What is the single hardest obstacle today, and what ID, housing, or work steps are already done?',
+      readyForPlan: false,
+      extracted: {
+        displayName: '',
+        rawExperience: combined,
+        targetRoleOrGoal: '',
+        completedSteps: [],
+        needs,
+      },
+      plan: {
+        summary: '',
+        steps: [],
+      },
+    };
+  }
+
+  const steps: IntakePlanStep[] = urgent.map((u) => ({
+    title: u.label,
+    detail: `Georgia Resource Vault listings under "${u.vaultCategory}" have phone numbers and addresses.`,
+    routeMode: 'georgia_vault',
+    vaultCategory: u.vaultCategory,
+  }));
+
+  steps.push({
+    title: 'Sequence IDs and first-week steps',
+    detail: 'Step through the Decision Tree for IDs, housing, transit, and banking in order.',
+    routeMode: 'decision_tree',
+    vaultCategory: '',
+  });
+
+  steps.push({
+    title: 'Put work history into employer language',
+    detail: 'Use the Capability Translator to turn past duties into job bullets.',
+    routeMode: 'translator',
+    vaultCategory: '',
+  });
+
+  return {
+    reflection: 'Enough context is here to put together an offline starting plan.',
+    nextQuestion: '',
+    readyForPlan: true,
+    extracted: {
+      displayName: '',
+      rawExperience: combined,
+      targetRoleOrGoal: '',
+      completedSteps: [],
+      needs,
+    },
+    plan: {
+      summary:
+        urgent.length > 0
+          ? 'Built offline from what was shared: urgent basics come first, followed by sequencing and work tools.'
+          : 'Built offline from what was shared: step sequencing first, then work translation.',
+      steps,
+    },
+  };
+}
+
+interface IntakeConversationProps {
+  intake: IntakeProfileData;
+  onUpdateIntake: (next: IntakeProfileData) => void;
+  onRouteStep: (route: EntryRoute, prefillExperience?: string) => void;
+  onBrowseTools: () => void;
+  onOpenProfile: () => void;
+  profileUnlocked: boolean;
+}
+
+export const IntakeConversation: React.FC<IntakeConversationProps> = ({
+  intake,
+  onUpdateIntake,
+  onRouteStep,
+  onBrowseTools,
+  onOpenProfile,
+  profileUnlocked,
+}) => {
+  const [draft, setDraft] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [micHint, setMicHint] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const baseDraftRef = useRef(draft);
+  const threadEndRef = useRef<HTMLDivElement>(null);
+
+  const messages = intake.messages.length > 0
+    ? intake.messages
+    : createEmptyIntakeState().messages;
+
+  const userMessageCount = messages.filter((m) => m.sender === 'user').length;
+
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, intake.plan]);
+
+  const {
+    isListening,
+    isSupported: isSpeechSupported,
+    errorMessage: speechError,
+    toggleListening,
+    stopListening,
+  } = useSpeechRecognition({
+    onTranscriptChange: (spokenChunk) => {
+      const base = baseDraftRef.current;
+      const combined = base ? `${base.trimEnd()} ${spokenChunk}` : spokenChunk;
+      setDraft(combined);
+    },
+  });
+
+  const handleMicTap = () => {
+    setMicHint(null);
+    if (!isSpeechSupported) {
+      textareaRef.current?.focus();
+      setMicHint('Tap inside the text box and use the iPhone keyboard microphone to dictate.');
+      return;
+    }
+    if (!isListening) {
+      baseDraftRef.current = draft;
+    }
+    toggleListening();
+  };
+
+  const applyServerResponse = (
+    updatedMessages: IntakeMessage[],
+    data: IntakeApiResponse
+  ) => {
+    const now = new Date().toISOString();
+    const replyParts = [data.reflection?.trim(), data.nextQuestion?.trim()].filter(Boolean);
+    const assistantText = data.readyForPlan && data.plan?.summary
+      ? [data.reflection?.trim(), data.plan.summary.trim()].filter(Boolean).join('\n\n')
+      : replyParts.join('\n\n') || 'Tell more about what is needed next.';
+
+    const assistantMsg: IntakeMessage = {
+      id: `intake-assistant-${Date.now()}`,
+      sender: 'assistant',
+      text: assistantText,
+      timestamp: now,
+    };
+
+    const nextPlan: IntakePlan | null =
+      data.readyForPlan && data.plan && data.plan.steps && data.plan.steps.length > 0
+        ? {
+            summary: data.plan.summary,
+            steps: data.plan.steps,
+            createdAt: now,
+          }
+        : intake.plan;
+
+    const mergedRawExperience =
+      data.extracted?.rawExperience?.trim() || intake.extracted.rawExperience;
+
+    const nextState: IntakeProfileData = {
+      messages: [...updatedMessages, assistantMsg],
+      extracted: {
+        displayName: data.extracted?.displayName?.trim() || intake.extracted.displayName,
+        rawExperience: mergedRawExperience,
+        targetRoleOrGoal:
+          data.extracted?.targetRoleOrGoal?.trim() || intake.extracted.targetRoleOrGoal,
+        completedSteps:
+          data.extracted?.completedSteps && data.extracted.completedSteps.length > 0
+            ? data.extracted.completedSteps
+            : intake.extracted.completedSteps,
+        needs:
+          data.extracted?.needs && data.extracted.needs.length > 0
+            ? data.extracted.needs
+            : intake.extracted.needs,
+      },
+      plan: nextPlan,
+      completed: Boolean(data.readyForPlan && nextPlan),
+      updatedAt: now,
+    };
+
+    onUpdateIntake(nextState);
+  };
+
+  const requestTurn = async (messagesForRequest: IntakeMessage[], forcePlan = false) => {
+    setIsSending(true);
+    setApiError(null);
+
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const offlineData = buildOfflineIntakeResponse(messagesForRequest, forcePlan);
+        applyServerResponse(messagesForRequest, offlineData);
+        return;
+      }
+
+      const resp = await fetch('/api/intake-conversation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: messagesForRequest.map((m) => ({
+            sender: m.sender,
+            text: m.text,
+          })),
+          forcePlan,
+        }),
+      });
+
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || 'Could not reach the intake service.');
+      }
+
+      applyServerResponse(messagesForRequest, data as IntakeApiResponse);
+    } catch (err: any) {
+      setApiError(err.message || 'Could not get a reply. Please try again.');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleSend = async () => {
+    const trimmed = draft.trim();
+    if (!trimmed || isSending) return;
+    if (isListening) stopListening();
+
+    const now = new Date().toISOString();
+    const userMsg: IntakeMessage = {
+      id: `intake-user-${Date.now()}`,
+      sender: 'user',
+      text: trimmed,
+      timestamp: now,
+    };
+
+    const nextMessages = [...messages, userMsg];
+    setDraft('');
+    baseDraftRef.current = '';
+
+    // Save user message immediately so nothing is lost on refresh or lock
+    onUpdateIntake({
+      ...intake,
+      messages: nextMessages,
+      updatedAt: now,
+    });
+
+    await requestTurn(nextMessages, false);
+  };
+
+  const handleBuildPlanNow = async () => {
+    if (isSending || userMessageCount === 0) return;
+    await requestTurn(messages, true);
+  };
+
+  const handleResetConversation = () => {
+    if (isListening) stopListening();
+    setDraft('');
+    baseDraftRef.current = '';
+    setApiError(null);
+    setConfirmReset(false);
+    onUpdateIntake(createEmptyIntakeState());
+  };
+
+  const handleStepClick = (step: IntakePlanStep) => {
+    const prefill = intake.extracted.rawExperience || '';
+    if (step.routeMode === 'georgia_vault') {
+      onRouteStep({ kind: 'vault', category: step.vaultCategory || 'All' }, prefill);
+      return;
+    }
+    onRouteStep({ kind: 'mode', mode: step.routeMode }, prefill);
+  };
+
+  return (
+    <div id="intake-conversation-view" className="max-w-2xl mx-auto w-full overflow-x-clip space-y-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#F4EDE1] leading-snug">
+            Your starting plan
+          </h2>
+          <p className="mt-1 text-sm text-[#F4EDE1]/75">
+            One question at a time, built from what is actually true.
+          </p>
+        </div>
+        {userMessageCount > 0 && !confirmReset && (
+          <button
+            type="button"
+            onClick={() => setConfirmReset(true)}
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border border-[#F4EDE1]/15 bg-[#2F4A3E]/40 text-xs text-[#F4EDE1]/80 shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-[#C99A44]" />
+            <span>Start over</span>
+          </button>
+        )}
+      </div>
+
+      {confirmReset && (
+        <div className="rounded-xl border border-[#C99A44]/60 bg-[#2F4A3E] p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-[#F4EDE1]">
+            Clear this conversation and start over?
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetConversation}
+              className="min-h-[44px] px-3.5 rounded-lg bg-[#C99A44] text-[#0E1512] text-xs font-bold"
+            >
+              Clear and restart
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmReset(false)}
+              className="min-h-[44px] px-3 rounded-lg border border-[#F4EDE1]/20 text-xs text-[#F4EDE1]"
+            >
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Conversation thread */}
+      <div className="space-y-3">
+        {messages.map((msg) => (
+          <div
+            key={msg.id}
+            className={`rounded-2xl p-4 text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words ${
+              msg.sender === 'assistant'
+                ? 'bg-[#2F4A3E] border border-[#C99A44]/40 text-[#F4EDE1]'
+                : 'bg-[#17211C] border border-[#F4EDE1]/20 text-[#F4EDE1] ml-4 sm:ml-8'
+            }`}
+          >
+            <span className="block text-[11px] font-mono uppercase tracking-wider text-[#C99A44] mb-1">
+              {msg.sender === 'assistant' ? 'RealReentryRegister' : 'You'}
+            </span>
+            <span>{msg.text}</span>
+          </div>
+        ))}
+
+        {isSending && (
+          <div className="rounded-2xl p-4 bg-[#2F4A3E]/70 border border-[#C99A44]/30 text-sm text-[#F4EDE1]/80">
+            Reviewing what was shared…
+          </div>
+        )}
+        <div ref={threadEndRef} />
+      </div>
+
+      {apiError && (
+        <div className="rounded-xl border border-rose-700/60 bg-rose-950/50 p-3.5 text-sm text-rose-100 space-y-2">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-rose-300" />
+            <span>{apiError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => requestTurn(messages, false)}
+            disabled={isSending}
+            className="min-h-[44px] px-4 rounded-lg bg-[#C99A44] text-[#0E1512] text-xs font-bold"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
+      {/* Generated Starting Plan */}
+      {intake.plan && intake.plan.steps.length > 0 && (
+        <section
+          id="intake-starting-plan"
+          className="rounded-2xl border-2 border-[#C99A44] bg-[#2F4A3E] p-4 sm:p-5 space-y-4"
+        >
+          <div className="space-y-1">
+            <span className="block text-[11px] font-mono uppercase tracking-wider text-[#C99A44]">
+              Starting plan
+            </span>
+            <p className="text-sm sm:text-base text-[#F4EDE1] leading-relaxed">
+              {intake.plan.summary}
+            </p>
+          </div>
+
+          <div className="space-y-2.5">
+            {intake.plan.steps.map((step, idx) => (
+              <button
+                key={`${step.routeMode}-${idx}`}
+                type="button"
+                onClick={() => handleStepClick(step)}
+                className="w-full min-h-[56px] text-left rounded-xl bg-[#0E1512] border border-[#C99A44]/40 p-3.5 flex items-center justify-between gap-3 active:scale-[0.99] transition-transform"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    {TOOL_ICONS[step.routeMode]}
+                    <span className="text-sm sm:text-base font-bold text-[#F4EDE1] font-serif">
+                      {idx + 1}. {step.title}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-[#F4EDE1]/80 leading-relaxed break-words">
+                    {step.detail}
+                  </p>
+                  <span className="block text-[11px] font-mono text-[#C99A44] pt-0.5">
+                    {TOOL_LABELS[step.routeMode]}
+                    {step.routeMode === 'georgia_vault' && step.vaultCategory
+                      ? ` · ${step.vaultCategory}`
+                      : ''}
+                  </span>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[#C99A44] shrink-0" />
+              </button>
+            ))}
+          </div>
+
+          <div className="pt-2 border-t border-[#F4EDE1]/15 flex flex-wrap items-center justify-between gap-2">
+            {profileUnlocked ? (
+              <p className="inline-flex items-center gap-1.5 text-xs text-[#F4EDE1]/85">
+                <CheckCircle2 className="w-4 h-4 text-[#C99A44]" />
+                <span>Saved to the unlocked profile for Continue.</span>
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#C99A44] text-[#0E1512] text-xs font-bold"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>Save to a profile for Continue</span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Composer */}
+      <div className="rounded-2xl border border-[#C99A44]/40 bg-[#141D19] p-3 space-y-2.5">
+        <label htmlFor="intake-message-input" className="sr-only">
+          Your answer
+        </label>
+        <textarea
+          id="intake-message-input"
+          ref={textareaRef}
+          rows={3}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            baseDraftRef.current = e.target.value;
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              handleSend();
+            }
+          }}
+          disabled={isSending}
+          placeholder="Type or use the microphone to answer in your own words..."
+          className="w-full bg-[#0E1512] border border-[#2B2B2B] focus:border-[#C99A44] focus:outline-none rounded-xl px-3.5 py-2.5 text-base text-[#F4EDE1] placeholder-[#F4EDE1]/45 resize-y whitespace-pre-wrap break-words"
+        />
+
+        {isListening && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#2F4A3E] border border-[#C99A44] text-xs text-[#F4EDE1]">
+            <span>Listening… speak clearly, then tap Done or Send.</span>
+            <button
+              type="button"
+              onClick={stopListening}
+              className="min-h-[44px] px-2 font-bold text-[#C99A44] underline underline-offset-4"
+            >
+              Done
+            </button>
+          </div>
+        )}
+
+        {(micHint || speechError) && (
+          <p className="text-xs text-[#F4EDE1]/80 px-1">
+            {speechError || micHint}
+          </p>
+        )}
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              id="intake-mic-btn"
+              type="button"
+              onClick={handleMicTap}
+              disabled={isSending}
+              aria-label={isListening ? 'Stop microphone' : 'Use microphone'}
+              aria-pressed={isListening}
+              className={`inline-flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] px-3.5 rounded-xl border text-sm font-semibold transition-colors ${
+                isListening
+                  ? 'bg-rose-700 border-rose-500 text-white'
+                  : 'bg-[#2F4A3E] border-[#C99A44]/60 text-[#F4EDE1]'
+              }`}
+            >
+              {isListening ? (
+                <MicOff className="w-4 h-4" />
+              ) : (
+                <Mic className="w-4 h-4 text-[#C99A44]" />
+              )}
+              <span>{isListening ? 'Stop' : 'Speak'}</span>
+            </button>
+
+            {userMessageCount >= 1 && !intake.plan && (
+              <button
+                type="button"
+                onClick={handleBuildPlanNow}
+                disabled={isSending}
+                className="min-h-[44px] px-3 rounded-xl border border-[#F4EDE1]/20 text-xs text-[#F4EDE1]/85 disabled:opacity-40"
+              >
+                Build plan now
+              </button>
+            )}
+          </div>
+
+          <button
+            id="intake-send-btn"
+            type="button"
+            onClick={handleSend}
+            disabled={!draft.trim() || isSending}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-[#C99A44] text-[#0E1512] font-bold text-sm disabled:opacity-40"
+          >
+            <span>Send</span>
+            <Send className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Quiet link straight to Tool Home + optional profile save/unlock */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <button
+          id="intake-browse-tools-link"
+          type="button"
+          onClick={onBrowseTools}
+          className="inline-flex items-center min-h-[44px] px-2 text-sm text-[#F4EDE1]/80 underline decoration-[#C99A44]/50 underline-offset-4"
+        >
+          Browse the tools instead
+        </button>
+
+        {!profileUnlocked && (
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-2 text-xs text-[#F4EDE1]/70 underline decoration-[#C99A44]/40 underline-offset-4"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#C99A44]" />
+            <span>Save or unlock profile</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

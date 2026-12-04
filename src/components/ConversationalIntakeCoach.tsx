@@ -24,7 +24,7 @@ const COACH_STEPS = [
   {
     step: 1,
     title: 'Trade, Role & Assignment',
-    coachQuestion: "Let's start with your title: What was your specific trade, work crew, shop, or institutional role called?",
+    coachQuestion: "Start with your title: What was your specific trade, work crew, shop, or institutional role called?",
     placeholder: 'e.g. Facilities Maintenance Lead, Commercial Kitchen Line Cook, Warehouse Forklift Operator...',
     samplePills: [
       'Facilities Maintenance Lead',
@@ -52,7 +52,7 @@ const COACH_STEPS = [
   {
     step: 3,
     title: 'Operational Scale & Numbers',
-    coachQuestion: "Let's quantify your impact. What numbers show scale (people supervised, meals served, pallets moved, square footage)?",
+    coachQuestion: "Quantify your impact. What numbers show scale (people supervised, meals served, pallets moved, square footage)?",
     placeholder: 'e.g. Supervised a work crew [add crew size and how often — only if true], managed meals per shift [add count and timeframe — only if true], maintained a facility [add square footage — only if true]...',
     samplePills: [
       'Supervised a work crew [add crew size and how often — only if true]',
@@ -170,7 +170,7 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
   };
 
   return (
-    <div className="bg-[#0B0F0E] border border-[#2B2B2B] rounded-xl p-5 sm:p-6 space-y-5 shadow-lg animate-in fade-in duration-200">
+    <div className="bg-[#0E1512] border border-[#2B2B2B] rounded-xl p-5 sm:p-6 space-y-5 shadow-lg animate-in fade-in duration-200">
       {/* Header & Step Tracker */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#2B2B2B]">
         <div className="space-y-0.5">
@@ -196,7 +196,7 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
                 onClick={() => setCurrentStepIndex(idx)}
                 className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono transition-all ${
                   isCurrent
-                    ? 'bg-[#C99A44] text-[#0B0F0E] font-bold shadow-sm ring-1 ring-[#C99A44]'
+                    ? 'bg-[#C99A44] text-[#0E1512] font-bold shadow-sm ring-1 ring-[#C99A44]'
                     : isCompleted
                     ? 'bg-[#2F4A3E] text-emerald-300 border border-emerald-500/40'
                     : 'bg-black/50 text-[#F4EDE1]/40 border border-[#2B2B2B]'
@@ -213,7 +213,7 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
       {/* Main Conversational Dialogue Area */}
       <div className="space-y-4">
         {/* Coach Bubble */}
-        <div className="flex items-start gap-3 p-4 rounded-xl bg-gradient-to-r from-black/80 to-[#1C2621]/50 border border-[#2B2B2B]">
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-[#0E1512] border border-[#2B2B2B]">
           <div className="w-8 h-8 rounded-lg bg-[#C99A44]/15 border border-[#C99A44]/30 flex items-center justify-center shrink-0 mt-0.5">
             <Bot className="w-4 h-4 text-[#C99A44]" />
           </div>
@@ -247,7 +247,7 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
                 className={`absolute right-3 bottom-3 p-2 rounded-lg transition-all ${
                   isListening
                     ? 'bg-rose-600 text-white animate-pulse shadow-md ring-2 ring-rose-400'
-                    : 'bg-stone-800 text-[#C99A44] hover:bg-[#C99A44] hover:text-[#0B0F0E] border border-[#2B2B2B]'
+                    : 'bg-stone-800 text-[#C99A44] hover:bg-[#C99A44] hover:text-[#0E1512] border border-[#2B2B2B]'
                 }`}
                 title={isListening ? 'Stop voice recording' : 'Voice-to-Text: Speak your answer'}
               >
@@ -332,7 +332,7 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
               <button
                 type="button"
                 onClick={handleNextOrSubmit}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs shadow-md transition-all"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs shadow-md transition-all"
               >
                 <span>Continue to Step {currentStepIndex + 2}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -342,16 +342,16 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
                 type="button"
                 onClick={handleNextOrSubmit}
                 disabled={isLoading}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0B0F0E] font-bold text-xs sm:text-sm shadow-xl transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs sm:text-sm shadow-xl transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {isLoading ? (
                   <>
-                    <RefreshCw className="w-4 h-4 animate-spin text-[#0B0F0E]" />
+                    <RefreshCw className="w-4 h-4 animate-spin text-[#0E1512]" />
                     <span>Translating Capabilities...</span>
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-4 h-4 text-[#0B0F0E]" />
+                    <Sparkles className="w-4 h-4 text-[#0E1512]" />
                     <span>Translate Complete Profile Now</span>
                   </>
                 )}
