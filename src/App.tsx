@@ -32,12 +32,45 @@ import { sanitizeTranslationResult } from './utils/translationSanitize';
 const PROFILE_API = 'https://rrr-profiles-api.shawantonio.workers.dev';
 
 export default function App() {
-  const [currentMode, setCurrentMode] = useState<AppMode>('unified');
   const hasProfileToken = () => {
     try { return !!sessionStorage.getItem('rrr_profile_token'); } catch { return false; }
   };
+  // Navigation state survives a reload (Case 001 fix, Dec 4, 2026):
+  // saving a resume PDF on iOS can restart the webview, and the app
+  // used to reboot to the first screen, so the user experienced the
+  // restart as "all my work is gone." The mode/view are kept in
+  // localStorage and restored on boot; the work itself was already
+  // persisted — now the person lands back where they were, too.
+  const readNavState = (): { mode: AppMode; entryView: 'gate' | 'intake' | 'toolhome' | 'console' } | null => {
+    try {
+      const raw = localStorage.getItem('rrr_nav_state');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const modes: AppMode[] = ['unified', 'translator', 'resume_builder', 'tracker', 'decision_tree', 'advisor', 'georgia_vault'];
+      const views = ['gate', 'intake', 'toolhome', 'console'];
+      if (modes.includes(parsed.mode) && views.includes(parsed.entryView)) {
+        return { mode: parsed.mode, entryView: parsed.entryView };
+      }
+    } catch {}
+    return null;
+  };
+  const savedNav = readNavState();
+  const [currentMode, setCurrentMode] = useState<AppMode>(() => savedNav?.mode ?? 'unified');
   const [profileUnlocked, setProfileUnlocked] = useState<boolean>(() => hasProfileToken());
-  const [entryView, setEntryView] = useState<'gate' | 'intake' | 'toolhome' | 'console'>(() => (hasProfileToken() ? 'toolhome' : 'gate'));
+  const [entryView, setEntryView] = useState<'gate' | 'intake' | 'toolhome' | 'console'>(() => {
+    if (hasProfileToken()) return 'toolhome';
+    // Without an unlocked profile only the local-data views restore;
+    // the tailored home needs the profile session behind it.
+    if (savedNav && savedNav.mode === 'unified' && savedNav.entryView === 'intake') return 'intake';
+    if (savedNav && savedNav.mode === 'unified' && savedNav.entryView === 'console') return 'console';
+    return 'gate';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('rrr_nav_state', JSON.stringify({ mode: currentMode, entryView }));
+    } catch {}
+  }, [currentMode, entryView]);
   // Georgia Vault landing category: the intake plan's routing sets it to the
   // recommended category; every other navigation path resets to 'All'.
   // vaultMountKey forces a remount so the Vault opens on that category.

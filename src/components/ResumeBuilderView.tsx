@@ -148,11 +148,23 @@ export const ResumeBuilderView: React.FC<ResumeBuilderViewProps> = ({
     setTimeout(() => setCopiedSection(null), 2000);
   };
 
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+
   const doExport = async (kind: 'pdf' | 'docx' | 'print') => {
     if (!editedPackage) return;
     if (kind === 'pdf') generateFullPackagePdf(editedPackage);
     else if (kind === 'docx') await generateFullPackageDocx(editedPackage);
     else window.print();
+    // Case 001 fix (Dec 4, 2026): after saving her resume PDF, Ivy was
+    // returned to the app's first screen and believed all her work was
+    // lost. Exporting never clears anything, and navigation state is
+    // now restored after any restart — say so, on this screen, where
+    // the worry happens.
+    setExportNotice(
+      kind === 'print'
+        ? 'Print view opened. Your package and all your work stay saved here — printing never clears anything.'
+        : 'Saved to this device. Your package and all your work stay right here — exporting never clears anything, and if the app reloads it will reopen on this screen.'
+    );
   };
 
   /** Export gate: nothing ships silently while review flags are unresolved. */
@@ -598,6 +610,19 @@ ${candidate.fullName}
           </div>
         )}
       </div>
+
+      {exportNotice && editedPackage && (
+        <div className="rounded-xl border border-emerald-500/50 bg-emerald-500/10 p-4 flex items-start gap-3">
+          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+          <p className="text-xs leading-relaxed text-emerald-100/90 flex-1">{exportNotice}</p>
+          <button
+            onClick={() => setExportNotice(null)}
+            className="px-2.5 py-1 rounded bg-stone-800 hover:bg-stone-700 text-[11px] font-bold text-stone-200 border border-stone-600"
+          >
+            OK
+          </button>
+        </div>
+      )}
 
       {/* Export gate: inline confirm when flags are unresolved */}
       {editedPackage && exportGate && (
