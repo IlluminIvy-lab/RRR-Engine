@@ -480,7 +480,10 @@ export default function App() {
   };
 
   const handleImportData = (data: AppExportData) => {
-    if (data.lastTranslation) setCurrentTranslation(data.lastTranslation);
+    // A restore replaces the work as it is in the source — including an
+    // empty translation slot. Only skip when the key is absent entirely
+    // (older partial payloads), never when it is present and null.
+    if ('lastTranslation' in data) setCurrentTranslation(data.lastTranslation ?? null);
     if (data.applicationPackages && Array.isArray(data.applicationPackages)) {
       setApplicationPackages(data.applicationPackages.map(normalizePackage));
     }

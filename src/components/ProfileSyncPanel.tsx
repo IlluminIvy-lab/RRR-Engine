@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CloudUpload, KeyRound, Lock, Unlock, RefreshCw, AlertCircle, CheckCircle2, LogOut, LifeBuoy } from 'lucide-react';
+import { CloudUpload, KeyRound, Lock, Unlock, RefreshCw, AlertCircle, CheckCircle2, LogOut, LifeBuoy, Download, Upload } from 'lucide-react';
+import { buildProfileFile, parseProfileFile, serializeProfileFile, ProfileFileContents } from '../utils/profileFile';
+import { createEmptyIntakeState } from './IntakeConversation';
 import {
   AppExportData,
   CloudProfile,
@@ -44,7 +46,7 @@ interface ProfileSyncPanelProps {
 
 interface LoadedProfileState {
   displayName: string;
-  needs: { need: ProfileNeedKey; urgency: NeedUrgency; status: NeedStatus }[];
+  needs: { need: ProfileNeedKey; urgency: NeedUrgency; status: NeedStatus; updatedAt: string }[];
   answers: { need: ProfileNeedKey; answeredAt: string }[];
   work: AppExportData | null;
   intake: IntakeProfileData | null;
@@ -122,7 +124,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     const resolvedIntake = profile.intake || profile.work?.intake || null;
     setLoaded({
       displayName: profile.displayName || '',
-      needs: (profile.needs || []).map((n) => ({ need: n.need, urgency: n.urgency, status: n.status })),
+      needs: (profile.needs || []).map((n) => ({ need: n.need, urgency: n.urgency, status: n.status, updatedAt: n.updatedAt || updatedAt || '' })),
       answers: profile.assessmentAnswers || [],
       work: profile.work || null,
       intake: resolvedIntake,
@@ -180,11 +182,23 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         updatedAt: now,
       }));
       const intakeAnswers = intakeNeeds.map((n) => ({ need: n.need, answeredAt: now }));
+      // A profile loaded from a file (or already edited in this panel)
+      // carries its own needs and answers — those go into the new
+      // profile as-is, ahead of anything derived from the intake alone.
+      const starterNeeds =
+        loaded.needs.length > 0 ? loaded.needs.map((n) => ({ ...n, updatedAt: n.updatedAt || now })) : intakeNeeds;
+      const starterAnswers =
+        loaded.needs.length > 0
+          ? starterNeeds.map((n) => {
+              const prior = loaded.answers.find((a) => a.need === n.need);
+              return { need: n.need, answeredAt: prior ? prior.answeredAt : now };
+            })
+          : intakeAnswers;
       const starter: Partial<CloudProfile> = {
         version: 1,
         displayName: loaded.displayName || intake?.extracted?.displayName || '',
-        assessmentAnswers: intakeAnswers,
-        needs: intakeNeeds,
+        assessmentAnswers: starterAnswers,
+        needs: starterNeeds,
         work: {
           version: '1.0',
           exportedAt: now,
@@ -401,6 +415,144 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     showToast('Profile work loaded onto this device');
   };
 
+  // ---- Profile as a file: export / import (Dec 4, 2026) ----
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [fileNotice, setFileNotice] = useState<string | null>(null);
+
+  const currentFileContents = (): ProfileFileContents => {
+    const now = new Date().toISOString();
+    const effectiveIntake = intake || loaded.intake || null;
+    const derivedNeeds = (effectiveIntake?.extracted?.needs || []).map((n) => ({
+      need: n.need,
+      urgency: n.urgency,
+      status: n.status,
+      updatedAt: now,
+    }));
+    const needs = loaded.needs.length > 0 ? loaded.needs : derivedNeeds;
+    const answers =
+      loaded.answers.length > 0
+        ? loaded.answers
+        : needs.map((n) => ({ need: n.need, answeredAt: now }));
+    return {
+      displayName: loaded.displayName.trim() || effectiveIntake?.extracted?.displayName || '',
+      assessmentAnswers: answers,
+      needs,
+      work: {
+        version: '1.0',
+        exportedAt: now,
+        lastTranslation: currentTranslation,
+        applicationPackages,
+        trackerItems,
+        decisionHistory,
+        ...(effectiveIntake ? { intake: effectiveIntake } : {}),
+      },
+      intake: effectiveIntake,
+    };
+  };
+
+  const handleExportFile = () => {
+    setFileError(null);
+    setFileNotice(null);
+    const contents = currentFileContents();
+    const file = buildProfileFile(contents, new Date().toISOString(), loaded.updatedAt);
+    const blob = new Blob([serializeProfileFile(file)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `RealReentryRegister_Profile_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setFileNotice('Profile file saved to this device.');
+    showToast('Profile exported to a file');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0];
+    e.target.value = '';
+    if (!selected) return;
+    setFileError(null);
+    setFileNotice(null);
+    let text: string;
+    try {
+      text = await selected.text();
+    } catch {
+      setFileError('That file could not be read. Nothing was loaded.');
+      return;
+    }
+    const result = parseProfileFile(text);
+    if (!result.ok) {
+      setFileError(result.error);
+      return;
+    }
+    // Validation passed in full before anything here runs, so a bad
+    // file can never half-load: existing data is only touched now.
+    const pf = result.file.profile;
+    onLoadProfileWork(pf.work);
+    if (onLoadIntake) onLoadIntake(pf.intake || createEmptyIntakeState());
+    setLoaded({
+      displayName: pf.displayName,
+      needs: pf.needs,
+      answers: pf.assessmentAnswers,
+      work: pf.work,
+      intake: pf.intake,
+      updatedAt: pf.profileUpdatedAt,
+    });
+
+    if (!token) {
+      setFileNotice(
+        'Profile loaded from the file onto this device. To keep it as a profile that works on any device, create a profile above or unlock yours — the loaded answers, needs, and work go in as they are.',
+      );
+      showToast('Profile loaded from file');
+      return;
+    }
+    if (mustResetPin) {
+      setFileNotice('Profile loaded from the file onto this device. Set a new PIN above, then tap Save profile to save it to your profile.');
+      showToast('Profile loaded from file');
+      return;
+    }
+    // Unlocked: restore straight into the server profile too, so the
+    // file's contents are the profile, not just this device's copy.
+    setBusy(true);
+    try {
+      const now = new Date().toISOString();
+      const profile: CloudProfile = {
+        version: 1,
+        displayName: pf.displayName,
+        assessmentAnswers: pf.assessmentAnswers,
+        needs: pf.needs,
+        work: pf.work,
+        ...(pf.intake ? { intake: pf.intake } : {}),
+        updatedAt: now,
+      };
+      const resp = await fetch(`${PROFILE_API}/profiles/me`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ profile }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 401) {
+        clearSession();
+        setFileNotice('Profile loaded from the file onto this device. The unlock session had ended, so it was not saved to your profile — unlock your profile and tap Save profile.');
+        return;
+      }
+      if (resp.status === 403 && data.mustResetPin) {
+        setMustResetPin(true);
+        setFileNotice('Profile loaded from the file onto this device. Set a new PIN above, then tap Save profile to save it to your profile.');
+        return;
+      }
+      if (!resp.ok) throw new Error(data.error || 'save failed');
+      setLoaded((prev) => ({ ...prev, updatedAt: data.updatedAt || now }));
+      setFileNotice('Profile loaded from the file and saved to your profile. It is now the profile that opens on any device.');
+      showToast('Profile loaded from file and saved');
+    } catch {
+      setFileNotice('Profile loaded from the file onto this device. Saving it to your profile did not go through — tap Save profile to try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleLock = async () => {
     if (token) {
       try {
@@ -424,7 +576,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         ...prev,
         needs: exists
           ? prev.needs.filter((n) => n.need !== need)
-          : [...prev.needs, { need, urgency: 'soon' as NeedUrgency, status: 'open' as NeedStatus }],
+          : [...prev.needs, { need, urgency: 'soon' as NeedUrgency, status: 'open' as NeedStatus, updatedAt: new Date().toISOString() }],
       };
     });
   };
@@ -852,6 +1004,51 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
           </p>
         </div>
       )}
+
+      <div className="pt-3 border-t border-[#2F4A3E]/60 space-y-2">
+        <span className={labelCls}>Your profile as a file</span>
+        <p className="text-xs text-[#F4EDE1]/80 leading-relaxed">
+          Export saves your profile — preferred name, answers, needs, intake, and work — as one file on
+          this device. A file is how a profile moves when a person starts on one phone and finishes on
+          another, or when a case is prepared ahead and loaded by the person it belongs to.
+        </p>
+        <p className="text-xs text-[#F4EDE1]/80 leading-relaxed">
+          The file is plain, readable data. Anyone who has the file can read everything in it, so keep it
+          somewhere safe — the same care as your codes. The file never contains your access code, PIN, or
+          recovery code.
+        </p>
+        {fileError && (
+          <div className="flex items-start gap-2 p-2.5 rounded-lg bg-rose-950/40 border border-rose-800/50 text-xs text-rose-200">
+            <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <span>{fileError}</span>
+          </div>
+        )}
+        {fileNotice && (
+          <div className="flex items-start gap-2 p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/50 text-xs text-emerald-200">
+            <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <span>{fileNotice}</span>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportFile}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#2F4A3E] hover:bg-[#3a5c4e] text-[#F4EDE1] font-bold text-xs border border-[#C99A44]/40 transition-colors min-h-[44px]"
+          >
+            <Download className="w-3.5 h-3.5 text-[#C99A44]" />
+            <span>Export my profile to a file</span>
+          </button>
+          <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-[#F4EDE1] text-xs font-medium border border-[#2B2B2B] transition-colors cursor-pointer min-h-[44px]">
+            <Upload className="w-3.5 h-3.5 text-[#C99A44]" />
+            <span>Load a profile from a file</span>
+            <input type="file" accept=".json,application/json" onChange={handleImportFile} className="hidden" />
+          </label>
+        </div>
+        <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed">
+          Loading a file replaces the answers, needs, intake, and work on this device with what is in the
+          file. A file that is not a RealReentryRegister profile file is turned away and nothing changes.
+        </p>
+      </div>
     </div>
   );
 };
