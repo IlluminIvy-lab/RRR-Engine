@@ -928,14 +928,14 @@ export default function App() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 bg-[#2F4A3E] border border-[#C99A44]/60 text-[#F4EDE1] px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-mono animate-in fade-in duration-200">
+        <div style={{ bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))', right: 'calc(1.25rem + env(safe-area-inset-right, 0px))' }} className="fixed z-50 bg-[#2F4A3E] border border-[#C99A44]/60 text-[#F4EDE1] px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-mono animate-in fade-in duration-200">
           <span className="w-2 h-2 rounded-full bg-[#C99A44]"></span>
           <span>{toastMessage}</span>
         </div>
       )}
 
       {/* Print Stylesheet Clean Header for Direct Printing */}
-      <footer className="border-t border-[#F4EDE1]/15 bg-[#0E1512] py-4 text-center text-xs font-mono text-[#F4EDE1]/60 print:hidden">
+      <footer style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }} className="border-t border-[#F4EDE1]/15 bg-[#0E1512] py-4 text-center text-xs font-mono text-[#F4EDE1]/60 print:hidden">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span><a href="https://rrr-landing.onrender.com" className="underline decoration-[#C99A44]/50 underline-offset-4 hover:text-[#F4EDE1] transition-colors">RealReentryRegister™</a> — Reentry Tools, All in One Place • Georgia</span>
           <span className="text-[#C99A44]">Make the system visible. Make the path clearer.</span>

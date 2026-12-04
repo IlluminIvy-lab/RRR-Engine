@@ -103,8 +103,16 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="bg-[#0E1512] border border-[#2B2B2B] rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-5 relative max-h-[90vh] flex flex-col">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
+      // Safe-area: on an installed PWA the modal otherwise starts under
+      // the status bar and ends under the home indicator.
+      style={{
+        paddingTop: 'calc(1rem + env(safe-area-inset-top, 0px))',
+        paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
+      }}
+    >
+      <div className="bg-[#0E1512] border border-[#2B2B2B] rounded-2xl max-w-2xl w-full p-6 shadow-2xl relative max-h-full flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#2B2B2B]">
           <div className="space-y-1">
@@ -132,6 +140,13 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
           </button>
         </div>
 
+        {/* Scroll region (Case 001 fix, Dec 4, 2026): everything below
+            the header — profile panel, actions, sessions, wipe — scrolls
+            as one column. Before this, only the sessions list scrolled
+            and the tall profile panel overflowed the capped panel, so
+            its bottom (including the Save profile button) was cut off
+            and could not be scrolled into view. */}
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-5 pr-1 -mr-1">
         {/* Cross-device profile (Dec 2, 2026): saved on the server, opens
             on any device with an access code + PIN. The local sessions
             below are unchanged and stay device-only. */}
@@ -213,7 +228,7 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
         )}
 
         {/* Sessions List */}
-        <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 max-h-[350px]">
+        <div className="space-y-2.5">
           {savedSessions.length === 0 ? (
             <div className="text-center py-10 px-4 rounded-xl border border-dashed border-[#2B2B2B] space-y-2 text-[#F4EDE1]/50 text-xs">
               <FolderOpen className="w-8 h-8 text-[#C99A44]/50 mx-auto" />
@@ -416,6 +431,8 @@ export const SavedSessionsModal: React.FC<SavedSessionsModalProps> = ({
             )}
           </div>
         )}
+
+        </div>
 
         {/* Footer */}
         <div className="pt-3 border-t border-[#2B2B2B] flex items-center justify-between text-xs text-[#F4EDE1]/60">

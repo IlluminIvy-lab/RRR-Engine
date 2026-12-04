@@ -22,7 +22,8 @@ export const VoicePill: React.FC<{ onClick: () => void }> = ({ onClick }) => (
     type="button"
     onClick={onClick}
     aria-label="Use your voice — opens the console, where the microphone button is"
-    className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full bg-[#C99A44] text-[#0E1512] font-semibold text-sm shadow-2xl border border-[#C99A44] hover:bg-[#C99A44]/90 active:scale-[0.98] transition-all"
+    style={{ bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))', right: 'calc(1.25rem + env(safe-area-inset-right, 0px))' }}
+    className="fixed z-40 inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full bg-[#C99A44] text-[#0E1512] font-semibold text-sm shadow-2xl border border-[#C99A44] hover:bg-[#C99A44]/90 active:scale-[0.98] transition-all"
   >
     <Mic className="w-4 h-4" />
     <span>Voice</span>

@@ -6,7 +6,14 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({ isOffline = false }) => {
   return (
-    <header className="border-b border-[#F4EDE1]/15 bg-[#0E1512]/95 backdrop-blur sticky top-0 z-40">
+    <header
+      className="border-b border-[#F4EDE1]/15 bg-[#0E1512]/95 backdrop-blur sticky top-0 z-40"
+      // Safe-area (Case 001 fix, Dec 4, 2026): in the installed PWA the
+      // status bar is translucent and this sticky header slides under
+      // it — Ivy's screenshots show the brand row half-hidden behind
+      // the clock/notch. The inset pushes the header clear of it.
+      style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
         {/* Brand & System Identity — small header (2026-11-12 first-screen simplification). */}
         <div className="flex items-center gap-3.5">
