@@ -236,7 +236,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
     setError(null);
     const code = (unlockCode || accessCode || '').trim();
     if (!code) {
-      setError('Enter your access code.');
+      setError('Enter your profile key.');
       return;
     }
     if (!/^\d{4,6}$/.test(unlockPin)) {
@@ -606,8 +606,9 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         <h4 className="text-sm font-bold text-[#F4EDE1] font-serif">Saved profile — works on any device</h4>
       </div>
       <p className="text-xs text-[#F4EDE1]/80 leading-relaxed">
-        A profile is saved on the RealReentryRegister server, not just this phone. Open it on any phone or computer with your
-        access code and PIN, and your answers, needs, and work are there.
+        A profile is saved on the RealReentryRegister server, not just this phone. On this phone your
+        PIN alone opens it. On a different phone or computer, the profile key plus your PIN opens it,
+        and your answers, needs, and work are there.
       </p>
 
       {error && (
@@ -621,9 +622,16 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         <div className="p-3.5 rounded-xl bg-[#C99A44]/10 border border-[#C99A44]/60 space-y-2">
           <div className="flex items-center gap-2 text-[#C99A44] font-mono font-bold text-xs uppercase tracking-wider">
             <KeyRound className="w-4 h-4" />
-            <span>Your codes — write them down now</span>
+            <span>Your profile is created</span>
           </div>
-          <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Access code</p>
+          <p className="text-xs text-[#F4EDE1] leading-relaxed">
+            Day to day, the only secret you need is <strong>your PIN</strong> — you chose it, and on
+            this phone your profile is remembered, so the PIN alone opens it. The two codes below
+            are backups, not things to memorize: the profile key is asked for only when you open
+            your profile on a <em>different</em> phone or computer, and the recovery code is only
+            for the day the PIN is forgotten.
+          </p>
+          <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Profile key (for a new device)</p>
           <div className="text-2xl font-mono font-bold tracking-[0.2em] text-[#F4EDE1] text-center py-1">
             {justCreated.accessCode}
           </div>
@@ -636,17 +644,18 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
             </>
           )}
           <p className="text-xs text-[#F4EDE1] leading-relaxed">
-            The access code plus your PIN opens your profile — on this phone or any other. If you lose the
-            access code or forget your PIN, the recovery code is the only way back in: it opens your profile
-            once, makes you set a new PIN, and is then replaced by a new recovery code. If the recovery code
-            is also lost, the profile cannot be opened. Keep both codes somewhere safe, separate from your phone.
+            Keep the codes somewhere safe if you can — a note at home, or the profile file below,
+            which carries your work and can be kept anywhere. If the PIN is forgotten, the recovery
+            code opens the profile once and a new PIN is set. If both the PIN and the recovery code
+            are lost, the profile cannot be opened — that limit is real, and it is why the PIN is
+            the one worth remembering.
           </p>
           <button
             type="button"
             onClick={() => setJustCreated(null)}
             className="px-3 py-1.5 rounded-lg bg-[#C99A44] hover:bg-[#b88c3a] text-[#0E1512] font-bold text-xs transition-colors"
           >
-            I wrote them down
+            Done — my PIN is my key
           </button>
         </div>
       )}
@@ -693,7 +702,7 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
             <>
               <form onSubmit={handleUnlock} className="space-y-2">
                 <div>
-                  <label className={labelCls} htmlFor="profile-code-unlock">Access code</label>
+                  <label className={labelCls} htmlFor="profile-code-unlock">Profile key (from your first device)</label>
                   <input
                     id="profile-code-unlock"
                     type="text"
@@ -759,9 +768,10 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                     </div>
                   </div>
                   <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed">
-                    You will get an access code and a recovery code. The access code plus this PIN opens your
-                    profile on any device. If you lose the access code or forget the PIN, the recovery code is
-                    the only way back in — and if it is lost too, the profile cannot be opened.
+                    This PIN is the one secret to remember — on this phone it alone opens your profile.
+                    Creating the profile also issues a profile key (only needed on a different device)
+                    and a recovery code (only needed if the PIN is forgotten). Neither has to be
+                    memorized; both can be kept with the profile file below.
                   </p>
                   <button
                     type="submit"
@@ -897,9 +907,9 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
             <div className="p-3.5 rounded-xl bg-[#C99A44]/10 border border-[#C99A44]/60 space-y-2">
               <div className="flex items-center gap-2 text-[#C99A44] font-mono font-bold text-xs uppercase tracking-wider">
                 <KeyRound className="w-4 h-4" />
-                <span>Your codes changed — write them down now</span>
+                <span>Your backup codes changed</span>
               </div>
-              <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Access code</p>
+              <p className="text-[11px] font-mono font-bold text-[#C99A44] uppercase tracking-wider">Profile key (for a new device)</p>
               <div className="text-2xl font-mono font-bold tracking-[0.2em] text-[#F4EDE1] text-center py-1">
                 {recoveredCodes.accessCode}
               </div>
@@ -908,8 +918,9 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                 {recoveredCodes.recoveryCode}
               </div>
               <p className="text-xs text-[#F4EDE1] leading-relaxed">
-                The recovery code you just used no longer works — this new one replaces it. Keep both codes
-                somewhere safe, separate from your phone.
+                The recovery code you just used no longer works — this new one replaces it. Day to day
+                your new PIN is the only secret you need; keep these codes somewhere safe if you can,
+                for a new device or a forgotten PIN.
               </p>
               <button
                 type="button"
