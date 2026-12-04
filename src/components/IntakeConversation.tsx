@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
-  AlertCircle,
   CheckCircle2,
   Compass,
   KeyRound,
@@ -85,15 +84,53 @@ const TOOL_ICONS: Record<IntakePlanStep['routeMode'], React.ReactNode> = {
   decision_tree: <Compass className="w-4 h-4 text-[#C99A44]" />,
 };
 
-function buildOfflineIntakeResponse(
-  messages: IntakeMessage[],
-  forcePlan: boolean
-): IntakeApiResponse {
-  const userTexts = messages.filter((m) => m.sender === 'user').map((m) => m.text);
-  const combined = userTexts.join('\n');
+type ScriptedStepKey = 'needs' | 'completed_steps' | 'experience' | 'goal';
+
+const SCRIPTED_STEPS: {
+  key: ScriptedStepKey;
+  label: string;
+  question: string;
+  placeholder: string;
+}[] = [
+  {
+    key: 'needs',
+    label: 'Step 1 of 4',
+    question:
+      'Where do things stand right now — housing, food, ID or papers, getting around, or money?',
+    placeholder: 'Share what needs attention right now...',
+  },
+  {
+    key: 'completed_steps',
+    label: 'Step 2 of 4',
+    question:
+      'What steps have already been taken so far — such as IDs, housing applications, benefits, or paperwork?',
+    placeholder: 'Share what is already done, or write "none yet"...',
+  },
+  {
+    key: 'experience',
+    label: 'Step 3 of 4',
+    question:
+      'What work, skills, or regular duties have been done before — including inside jobs, kitchen, warehouse, maintenance, or caregiving?',
+    placeholder: 'Describe past work, training, or hands-on duties...',
+  },
+  {
+    key: 'goal',
+    label: 'Step 4 of 4',
+    question:
+      'What kind of work, training, or next step matters most next, and what city or area of Georgia?',
+    placeholder: 'Share a target job, trade, or area of Georgia...',
+  },
+];
+
+function extractNeedsFromTexts(texts: string[], existing: IntakeNeedSummary[]): IntakeNeedSummary[] {
+  const combined = texts.join('\n');
   const urgent = detectUrgentNeeds(combined);
-  const needs: IntakeNeedSummary[] = urgent.map((u) => ({
-    need:
+  const byNeed = new Map<IntakeNeedSummary['need'], IntakeNeedSummary>();
+  for (const item of existing) {
+    byNeed.set(item.need, item);
+  }
+  for (const u of urgent) {
+    const mappedNeed: IntakeNeedSummary['need'] =
       u.category === 'housing'
         ? 'sleep'
         : u.category === 'id_documents'
@@ -102,43 +139,97 @@ function buildOfflineIntakeResponse(
             ? 'transport'
             : u.category === 'food'
               ? 'food'
-              : 'money',
-    urgency: u.urgency <= 2 ? 'urgent' : 'soon',
-    status: 'open',
-    summary: u.label,
-  }));
+              : 'money';
+    if (!byNeed.has(mappedNeed)) {
+      byNeed.set(mappedNeed, {
+        need: mappedNeed,
+        urgency: u.urgency <= 2 ? 'urgent' : 'soon',
+        status: 'open',
+        summary: u.label,
+      });
+    }
+  }
+  const lower = combined.toLowerCase();
+  if (
+    !byNeed.has('paperwork') &&
+    /\b(georgia id|state id|need(?: a| an)?(?: georgia| state)? id|get(?: a| an)?(?: georgia| state)? id|birth certificate|social security card|vital records|dds)\b/.test(
+      lower
+    )
+  ) {
+    byNeed.set('paperwork', {
+      need: 'paperwork',
+      urgency: 'urgent',
+      status: 'open',
+      summary: 'ID & documents — state ID, birth certificate, Social Security card',
+    });
+  }
+  if (
+    !byNeed.has('work') &&
+    /\b(work|job|jobs|resume|career|trade|warehouse|forklift|kitchen|maintenance|apprentice|caregiv|cdl|hvac|electrical)\b/.test(
+      lower
+    )
+  ) {
+    byNeed.set('work', {
+      need: 'work',
+      urgency: 'soon',
+      status: 'open',
+      summary: 'Employment and work transition',
+    });
+  }
+  return Array.from(byNeed.values());
+}
 
-  const shouldBuildPlan = forcePlan || userTexts.length >= 2;
+function buildScriptedPlan(
+  userTexts: string[],
+  extracted: IntakeProfileData['extracted']
+): { summary: string; steps: IntakePlanStep[] } {
+  const combined = userTexts.join('\n');
+  const urgent = detectUrgentNeeds(combined);
+  const vaultMap: Record<IntakeNeedSummary['need'], { title: string; vaultCategory: string }> = {
+    sleep: { title: 'Housing — somewhere safe to sleep', vaultCategory: 'Housing & Support' },
+    food: { title: 'Food — something to eat today', vaultCategory: 'Food Assistance' },
+    paperwork: {
+      title: 'ID & documents — state ID, birth certificate, Social Security card',
+      vaultCategory: 'Vital Records & DDS',
+    },
+    transport: {
+      title: 'Transportation — a way to get to work and appointments',
+      vaultCategory: 'Transit & Mobility',
+    },
+    money: {
+      title: 'Money & banking — cash on hand and an account for pay',
+      vaultCategory: 'Second Chance Banking',
+    },
+    work: { title: 'Employment & job placement leads', vaultCategory: 'Employment & Job Placement' },
+    other: { title: 'Georgia local support listings', vaultCategory: 'Legal Aid' },
+  };
 
-  if (!shouldBuildPlan) {
-    const noted = urgent.length > 0
-      ? `Noted right now: ${urgent.map((u) => u.label).join('; ')}.`
-      : 'Noted what was shared so far.';
-    return {
-      reflection: noted,
-      nextQuestion:
-        'What is the single hardest obstacle today, and what ID, housing, or work steps are already done?',
-      readyForPlan: false,
-      extracted: {
-        displayName: '',
-        rawExperience: combined,
-        targetRoleOrGoal: '',
-        completedSteps: [],
-        needs,
-      },
-      plan: {
-        summary: '',
-        steps: [],
-      },
-    };
+  const steps: IntakePlanStep[] = [];
+  const seenCategories = new Set<string>();
+
+  for (const u of urgent) {
+    seenCategories.add(u.vaultCategory);
+    steps.push({
+      title: u.label,
+      detail: `Georgia Resource Vault listings under "${u.vaultCategory}" have phone numbers and addresses.`,
+      routeMode: 'georgia_vault',
+      vaultCategory: u.vaultCategory,
+    });
   }
 
-  const steps: IntakePlanStep[] = urgent.map((u) => ({
-    title: u.label,
-    detail: `Georgia Resource Vault listings under "${u.vaultCategory}" have phone numbers and addresses.`,
-    routeMode: 'georgia_vault',
-    vaultCategory: u.vaultCategory,
-  }));
+  for (const needItem of extracted.needs) {
+    if (needItem.status === 'met' || needItem.need === 'work') continue;
+    const mapped = vaultMap[needItem.need];
+    if (mapped && !seenCategories.has(mapped.vaultCategory)) {
+      seenCategories.add(mapped.vaultCategory);
+      steps.push({
+        title: mapped.title,
+        detail: `Georgia Resource Vault listings under "${mapped.vaultCategory}" have phone numbers and addresses.`,
+        routeMode: 'georgia_vault',
+        vaultCategory: mapped.vaultCategory,
+      });
+    }
+  }
 
   steps.push({
     title: 'Sequence IDs and first-week steps',
@@ -154,24 +245,21 @@ function buildOfflineIntakeResponse(
     vaultCategory: '',
   });
 
+  if (extracted.rawExperience.trim() || extracted.targetRoleOrGoal.trim()) {
+    steps.push({
+      title: 'Build a resume and cover letter package',
+      detail: 'Turn confirmed experience into an application package ready to export.',
+      routeMode: 'resume_builder',
+      vaultCategory: '',
+    });
+  }
+
   return {
-    reflection: 'Enough context is here to put together an offline starting plan.',
-    nextQuestion: '',
-    readyForPlan: true,
-    extracted: {
-      displayName: '',
-      rawExperience: combined,
-      targetRoleOrGoal: '',
-      completedSteps: [],
-      needs,
-    },
-    plan: {
-      summary:
-        urgent.length > 0
-          ? 'Built offline from what was shared: urgent basics come first, followed by sequencing and work tools.'
-          : 'Built offline from what was shared: step sequencing first, then work translation.',
-      steps,
-    },
+    summary:
+      urgent.length > 0 || steps.some((s) => s.routeMode === 'georgia_vault')
+        ? 'Built in basic mode from what was shared: urgent basics come first, followed by sequencing and work tools.'
+        : 'Built in basic mode from what was shared: step sequencing first, then work translation.',
+    steps: steps.slice(0, 5),
   };
 }
 
@@ -194,7 +282,8 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
 }) => {
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [isBasicMode, setIsBasicMode] = useState(false);
+  const [basicStepIndex, setBasicStepIndex] = useState(0);
   const [micHint, setMicHint] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -210,7 +299,7 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, intake.plan]);
+  }, [messages.length, intake.plan, isBasicMode, basicStepIndex]);
 
   const {
     isListening,
@@ -292,20 +381,171 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
     onUpdateIntake(nextState);
   };
 
+  const enterBasicModeFromConversation = (
+    currentMessages: IntakeMessage[],
+    forcePlan: boolean
+  ) => {
+    const now = new Date().toISOString();
+    const userTexts = currentMessages.filter((m) => m.sender === 'user').map((m) => m.text);
+    const mergedNeeds = extractNeedsFromTexts(userTexts, intake.extracted.needs);
+    const combinedUserText = userTexts.join('\n').trim();
+    const updatedExtracted: IntakeProfileData['extracted'] = {
+      ...intake.extracted,
+      rawExperience: intake.extracted.rawExperience || combinedUserText,
+      needs: mergedNeeds,
+    };
+
+    setIsBasicMode(true);
+
+    if (forcePlan || userTexts.length >= SCRIPTED_STEPS.length) {
+      const built = buildScriptedPlan(userTexts, updatedExtracted);
+      const nextPlan: IntakePlan = {
+        summary: built.summary,
+        steps: built.steps,
+        createdAt: now,
+      };
+      const assistantMsg: IntakeMessage = {
+        id: `intake-assistant-${Date.now()}`,
+        sender: 'assistant',
+        text: built.summary,
+        timestamp: now,
+      };
+      setBasicStepIndex(SCRIPTED_STEPS.length - 1);
+      onUpdateIntake({
+        messages: [...currentMessages, assistantMsg],
+        extracted: updatedExtracted,
+        plan: nextPlan,
+        completed: true,
+        updatedAt: now,
+      });
+      return;
+    }
+
+    const nextIdx = Math.min(userTexts.length, SCRIPTED_STEPS.length - 1);
+    setBasicStepIndex(nextIdx);
+
+    // Reflect what was received so far and present the next scripted question
+    const nextStep = SCRIPTED_STEPS[nextIdx];
+    const notedUrgent = mergedNeeds.filter((n) => n.need !== 'work').map((n) => n.summary);
+    const reflection =
+      userTexts.length === 0
+        ? ''
+        : notedUrgent.length > 0
+          ? `Noted: ${notedUrgent.join('; ')}.`
+          : 'Noted what was shared so far.';
+    const assistantText = [reflection, nextStep.question].filter(Boolean).join('\n\n');
+    const assistantMsg: IntakeMessage = {
+      id: `intake-assistant-${Date.now()}`,
+      sender: 'assistant',
+      text: assistantText,
+      timestamp: now,
+    };
+
+    onUpdateIntake({
+      ...intake,
+      messages: [...currentMessages, assistantMsg],
+      extracted: updatedExtracted,
+      updatedAt: now,
+    });
+  };
+
+  const applyScriptedStepAnswer = (
+    stepKey: ScriptedStepKey,
+    answerText: string,
+    updatedMessages: IntakeMessage[],
+    forceBuildPlan: boolean
+  ) => {
+    const now = new Date().toISOString();
+    const userTexts = updatedMessages.filter((m) => m.sender === 'user').map((m) => m.text);
+    const trimmed = answerText.trim();
+
+    let nextExtracted: IntakeProfileData['extracted'] = {
+      ...intake.extracted,
+      needs: extractNeedsFromTexts(userTexts, intake.extracted.needs),
+    };
+
+    if (stepKey === 'completed_steps' && trimmed) {
+      const existingSteps = new Set(nextExtracted.completedSteps);
+      existingSteps.add(trimmed);
+      nextExtracted = {
+        ...nextExtracted,
+        completedSteps: Array.from(existingSteps),
+      };
+    } else if (stepKey === 'experience' && trimmed) {
+      nextExtracted = {
+        ...nextExtracted,
+        rawExperience:
+          intake.extracted.rawExperience &&
+          intake.extracted.rawExperience !== trimmed &&
+          !intake.extracted.rawExperience.includes(trimmed)
+            ? `${intake.extracted.rawExperience}\n${trimmed}`
+            : trimmed,
+      };
+    } else if (stepKey === 'goal' && trimmed) {
+      nextExtracted = {
+        ...nextExtracted,
+        targetRoleOrGoal: trimmed,
+      };
+    }
+
+    const isLastStep = basicStepIndex >= SCRIPTED_STEPS.length - 1;
+    if (forceBuildPlan || isLastStep) {
+      const built = buildScriptedPlan(userTexts, nextExtracted);
+      const nextPlan: IntakePlan = {
+        summary: built.summary,
+        steps: built.steps,
+        createdAt: now,
+      };
+      const assistantMsg: IntakeMessage = {
+        id: `intake-assistant-${Date.now()}`,
+        sender: 'assistant',
+        text: built.summary,
+        timestamp: now,
+      };
+      onUpdateIntake({
+        messages: [...updatedMessages, assistantMsg],
+        extracted: nextExtracted,
+        plan: nextPlan,
+        completed: true,
+        updatedAt: now,
+      });
+      return;
+    }
+
+    const nextIdx = basicStepIndex + 1;
+    setBasicStepIndex(nextIdx);
+    const nextQuestion = SCRIPTED_STEPS[nextIdx].question;
+    const assistantMsg: IntakeMessage = {
+      id: `intake-assistant-${Date.now()}`,
+      sender: 'assistant',
+      text: `Saved.\n\n${nextQuestion}`,
+      timestamp: now,
+    };
+
+    onUpdateIntake({
+      ...intake,
+      messages: [...updatedMessages, assistantMsg],
+      extracted: nextExtracted,
+      updatedAt: now,
+    });
+  };
+
   const requestTurn = async (messagesForRequest: IntakeMessage[], forcePlan = false) => {
     setIsSending(true);
-    setApiError(null);
+
+    const clientController = new AbortController();
+    const clientTimer = setTimeout(() => clientController.abort(), 88_000);
 
     try {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        const offlineData = buildOfflineIntakeResponse(messagesForRequest, forcePlan);
-        applyServerResponse(messagesForRequest, offlineData);
+        enterBasicModeFromConversation(messagesForRequest, forcePlan);
         return;
       }
 
       const resp = await fetch('/api/intake-conversation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: clientController.signal,
         body: JSON.stringify({
           messages: messagesForRequest.map((m) => ({
             sender: m.sender,
@@ -315,15 +555,18 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
         }),
       });
 
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.error || 'Could not reach the intake service.');
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || typeof data.reflection !== 'string') {
+        enterBasicModeFromConversation(messagesForRequest, forcePlan);
+        return;
       }
 
+      setIsBasicMode(false);
       applyServerResponse(messagesForRequest, data as IntakeApiResponse);
-    } catch (err: any) {
-      setApiError(err.message || 'Could not get a reply. Please try again.');
+    } catch {
+      enterBasicModeFromConversation(messagesForRequest, forcePlan);
     } finally {
+      clearTimeout(clientTimer);
       setIsSending(false);
     }
   };
@@ -345,26 +588,64 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
     setDraft('');
     baseDraftRef.current = '';
 
-    // Save user message immediately so nothing is lost on refresh or lock
+    // Save user message immediately so nothing is lost on refresh or failure
     onUpdateIntake({
       ...intake,
       messages: nextMessages,
       updatedAt: now,
     });
 
+    if (isBasicMode) {
+      const currentStep = SCRIPTED_STEPS[basicStepIndex] || SCRIPTED_STEPS[SCRIPTED_STEPS.length - 1];
+      applyScriptedStepAnswer(currentStep.key, trimmed, nextMessages, false);
+      return;
+    }
+
     await requestTurn(nextMessages, false);
   };
 
   const handleBuildPlanNow = async () => {
-    if (isSending || userMessageCount === 0) return;
-    await requestTurn(messages, true);
+    if (isSending) return;
+
+    // Preserve any in-progress draft text by including it cleanly as a user message if non-empty
+    let messagesToUse = messages;
+    const trimmedDraft = draft.trim();
+    if (trimmedDraft) {
+      if (isListening) stopListening();
+      const now = new Date().toISOString();
+      const userMsg: IntakeMessage = {
+        id: `intake-user-${Date.now()}`,
+        sender: 'user',
+        text: trimmedDraft,
+        timestamp: now,
+      };
+      messagesToUse = [...messages, userMsg];
+      setDraft('');
+      baseDraftRef.current = '';
+      onUpdateIntake({
+        ...intake,
+        messages: messagesToUse,
+        updatedAt: now,
+      });
+    }
+
+    if (messagesToUse.filter((m) => m.sender === 'user').length === 0) return;
+
+    if (isBasicMode) {
+      const currentStep = SCRIPTED_STEPS[basicStepIndex] || SCRIPTED_STEPS[SCRIPTED_STEPS.length - 1];
+      applyScriptedStepAnswer(currentStep.key, trimmedDraft, messagesToUse, true);
+      return;
+    }
+
+    await requestTurn(messagesToUse, true);
   };
 
   const handleResetConversation = () => {
     if (isListening) stopListening();
     setDraft('');
     baseDraftRef.current = '';
-    setApiError(null);
+    setIsBasicMode(false);
+    setBasicStepIndex(0);
     setConfirmReset(false);
     onUpdateIntake(createEmptyIntakeState());
   };
@@ -377,6 +658,8 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
     }
     onRouteStep({ kind: 'mode', mode: step.routeMode }, prefill);
   };
+
+  const currentScriptedStep = SCRIPTED_STEPS[basicStepIndex] || SCRIPTED_STEPS[0];
 
   return (
     <div id="intake-conversation-view" className="max-w-2xl mx-auto w-full overflow-x-clip space-y-5">
@@ -400,6 +683,16 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
           </button>
         )}
       </div>
+
+      {isBasicMode && (
+        <div
+          id="intake-basic-mode-notice"
+          role="status"
+          className="rounded-xl border border-[#C99A44]/40 bg-[#2F4A3E]/60 px-3.5 py-2.5 text-xs sm:text-sm text-[#F4EDE1]/90"
+        >
+          Intake is in basic mode right now. Questions continue one step at a time and every answer stays saved.
+        </div>
+      )}
 
       {confirmReset && (
         <div className="rounded-xl border border-[#C99A44]/60 bg-[#2F4A3E] p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -451,20 +744,29 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
         <div ref={threadEndRef} />
       </div>
 
-      {apiError && (
-        <div className="rounded-xl border border-rose-700/60 bg-rose-950/50 p-3.5 text-sm text-rose-100 space-y-2">
-          <div className="flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-rose-300" />
-            <span>{apiError}</span>
+      {/* Scripted step prompt card when basic mode is active before plan completion */}
+      {isBasicMode && !intake.plan && (
+        <div
+          id="intake-scripted-step-card"
+          className="rounded-2xl border border-[#C99A44]/50 bg-[#2F4A3E]/80 p-4 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-[#C99A44]">
+              {currentScriptedStep.label}
+            </span>
+            {basicStepIndex > 0 && (
+              <button
+                type="button"
+                onClick={() => setBasicStepIndex((idx) => Math.max(0, idx - 1))}
+                className="min-h-[44px] px-2 text-xs text-[#F4EDE1]/80 underline decoration-[#C99A44]/50 underline-offset-4"
+              >
+                Previous step
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => requestTurn(messages, false)}
-            disabled={isSending}
-            className="min-h-[44px] px-4 rounded-lg bg-[#C99A44] text-[#0E1512] text-xs font-bold"
-          >
-            Try again
-          </button>
+          <p className="text-sm sm:text-base font-medium text-[#F4EDE1] leading-relaxed">
+            {currentScriptedStep.question}
+          </p>
         </div>
       )}
 
@@ -554,7 +856,11 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
             }
           }}
           disabled={isSending}
-          placeholder="Type or use the microphone to answer in your own words..."
+          placeholder={
+            isBasicMode && !intake.plan
+              ? currentScriptedStep.placeholder
+              : 'Type or use the microphone to answer in your own words...'
+          }
           className="w-full bg-[#0E1512] border border-[#2B2B2B] focus:border-[#C99A44] focus:outline-none rounded-xl px-3.5 py-2.5 text-base text-[#F4EDE1] placeholder-[#F4EDE1]/45 resize-y whitespace-pre-wrap break-words"
         />
 
@@ -600,8 +906,9 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
               <span>{isListening ? 'Stop' : 'Speak'}</span>
             </button>
 
-            {userMessageCount >= 1 && !intake.plan && (
+            {(userMessageCount >= 1 || draft.trim().length > 0) && !intake.plan && (
               <button
+                id="intake-build-plan-btn"
                 type="button"
                 onClick={handleBuildPlanNow}
                 disabled={isSending}

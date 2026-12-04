@@ -25,12 +25,225 @@ async function startServer() {
     });
   }
 
-  // Gemini model for all AI paths. Google retires model names for new
-  // users without notice (gemini-2.5-flash began returning 404 NOT_FOUND
-  // for this key on 2026-11-12, silently forcing the template fallback).
-  // GEMINI_MODEL can be set in the host environment to move models
-  // without a code change.
+  // Gemini model for existing routes (translator, resume builder, advisor).
   const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+
+  const AI_PROVIDER_TIMEOUT_MS = 20_000;
+  const AI_RETRY_DELAY_MS = 2_000;
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  function extractHttpStatus(err: unknown): number | null {
+    if (!err || typeof err !== 'object') return null;
+    const anyErr = err as Record<string, any>;
+    if (typeof anyErr.status === 'number') return anyErr.status;
+    if (typeof anyErr.statusCode === 'number') return anyErr.statusCode;
+    if (typeof anyErr.code === 'number') return anyErr.code;
+    const msg = String(anyErr.message || '');
+    const match = msg.match(/\b(429|500|502|503|504)\b/);
+    return match ? Number(match[1]) : null;
+  }
+
+  function isRetryableOverloadOrTimeout(err: unknown): boolean {
+    if (!err) return false;
+    const msg = err instanceof Error ? err.message : String(err);
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'AbortError' || name === 'TimeoutError') return true;
+    const status = extractHttpStatus(err);
+    if (status === 503 || status === 504 || status === 502 || status === 429) return true;
+    return /unavailable|overloaded|high demand|timeout|timed out|aborted|econnreset|etimedout/i.test(msg);
+  }
+
+  async function withTimeout<T>(
+    task: (signal: AbortSignal) => Promise<T>,
+    timeoutMs: number = AI_PROVIDER_TIMEOUT_MS
+  ): Promise<T> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const timeoutErr = new Error(`AI provider call timed out after ${timeoutMs}ms`);
+        timeoutErr.name = 'TimeoutError';
+        controller.abort(timeoutErr);
+        reject(timeoutErr);
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([task(controller.signal), timeoutPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function callGeminiWithResilience(params: {
+    ai: GoogleGenAI;
+    primaryModel: string;
+    fallbackModel?: string;
+    contents: any;
+    config?: Record<string, any>;
+  }): Promise<{ text: string; modelUsed: string }> {
+    const { ai, primaryModel, fallbackModel, contents, config = {} } = params;
+
+    const invokeGemini = async (model: string): Promise<string> => {
+      const response = await withTimeout(
+        (signal) =>
+          ai.models.generateContent({
+            model,
+            contents,
+            config: { ...config, abortSignal: signal },
+          }),
+        AI_PROVIDER_TIMEOUT_MS
+      );
+      const rawText = (response.text || '').trim();
+      if (!rawText) {
+        throw new Error(`Gemini model ${model} returned an empty response.`);
+      }
+      return rawText;
+    };
+
+    let lastError: unknown;
+    try {
+      const text = await invokeGemini(primaryModel);
+      return { text, modelUsed: primaryModel };
+    } catch (err) {
+      lastError = err;
+      if (isRetryableOverloadOrTimeout(err)) {
+        await sleep(AI_RETRY_DELAY_MS);
+        try {
+          const text = await invokeGemini(primaryModel);
+          return { text, modelUsed: primaryModel };
+        } catch (retryErr) {
+          lastError = retryErr;
+        }
+      }
+    }
+
+    if (fallbackModel && fallbackModel !== primaryModel) {
+      const text = await invokeGemini(fallbackModel);
+      return { text, modelUsed: fallbackModel };
+    }
+
+    throw lastError;
+  }
+
+  function parseJsonObject(raw: string): any {
+    const cleaned = raw
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    return JSON.parse(cleaned);
+  }
+
+  function normalizeIntakePayload(raw: any) {
+    const validNeeds = new Set(['sleep', 'food', 'transport', 'work', 'paperwork', 'money', 'other']);
+    const validUrgency = new Set(['urgent', 'soon', 'later']);
+    const validStatus = new Set(['open', 'in_progress', 'met']);
+    const validRoutes = new Set(['georgia_vault', 'translator', 'resume_builder', 'tracker', 'decision_tree']);
+
+    const extractedRaw = raw?.extracted || {};
+    const planRaw = raw?.plan || {};
+
+    return {
+      reflection: typeof raw?.reflection === 'string' ? raw.reflection.trim() : '',
+      nextQuestion: typeof raw?.nextQuestion === 'string' ? raw.nextQuestion.trim() : '',
+      readyForPlan: Boolean(raw?.readyForPlan),
+      extracted: {
+        displayName: typeof extractedRaw.displayName === 'string' ? extractedRaw.displayName.trim() : '',
+        rawExperience: typeof extractedRaw.rawExperience === 'string' ? extractedRaw.rawExperience.trim() : '',
+        targetRoleOrGoal:
+          typeof extractedRaw.targetRoleOrGoal === 'string' ? extractedRaw.targetRoleOrGoal.trim() : '',
+        completedSteps: Array.isArray(extractedRaw.completedSteps)
+          ? extractedRaw.completedSteps.filter((s: unknown) => typeof s === 'string' && s.trim().length > 0)
+          : [],
+        needs: Array.isArray(extractedRaw.needs)
+          ? extractedRaw.needs
+              .filter((n: any) => n && typeof n === 'object' && validNeeds.has(n.need))
+              .map((n: any) => ({
+                need: n.need,
+                urgency: validUrgency.has(n.urgency) ? n.urgency : 'soon',
+                status: validStatus.has(n.status) ? n.status : 'open',
+                summary: typeof n.summary === 'string' ? n.summary.trim() : '',
+              }))
+          : [],
+      },
+      plan: {
+        summary: typeof planRaw.summary === 'string' ? planRaw.summary.trim() : '',
+        steps: Array.isArray(planRaw.steps)
+          ? planRaw.steps
+              .filter((s: any) => s && typeof s === 'object' && validRoutes.has(s.routeMode))
+              .map((s: any) => ({
+                title: typeof s.title === 'string' ? s.title.trim() : '',
+                detail: typeof s.detail === 'string' ? s.detail.trim() : '',
+                routeMode: s.routeMode,
+                vaultCategory: typeof s.vaultCategory === 'string' ? s.vaultCategory.trim() : '',
+              }))
+          : [],
+      },
+    };
+  }
+
+  async function callGroqIntake(params: {
+    systemInstruction: string;
+    userPrompt: string;
+  }): Promise<string> {
+    const groqKey = process.env.GROQ_API_KEY;
+    if (!groqKey) {
+      throw new Error('Groq API key is not configured.');
+    }
+    const groqModel = process.env.GROQ_INTAKE_MODEL || 'llama-3.3-70b-versatile';
+    const jsonContractNote = `
+Return ONLY a single valid JSON object matching this exact structure (no markdown, no extra text):
+{
+  "reflection": string,
+  "nextQuestion": string,
+  "readyForPlan": boolean,
+  "extracted": {
+    "displayName": string,
+    "rawExperience": string,
+    "targetRoleOrGoal": string,
+    "completedSteps": string[],
+    "needs": [{ "need": "sleep"|"food"|"transport"|"work"|"paperwork"|"money"|"other", "urgency": "urgent"|"soon"|"later", "status": "open"|"in_progress"|"met", "summary": string }]
+  },
+  "plan": {
+    "summary": string,
+    "steps": [{ "title": string, "detail": string, "routeMode": "georgia_vault"|"translator"|"resume_builder"|"tracker"|"decision_tree", "vaultCategory": string }]
+  }
+}`;
+
+    return withTimeout(async (signal) => {
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model: groqModel,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: `${params.systemInstruction}\n${jsonContractNote}` },
+            { role: 'user', content: params.userPrompt },
+          ],
+        }),
+        signal,
+      });
+
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        const err = new Error(`Groq API failed with status ${resp.status}: ${errBody.slice(0, 200)}`);
+        (err as any).status = resp.status;
+        throw err;
+      }
+
+      const data = await resp.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || !content.trim()) {
+        throw new Error('Groq API returned an empty response.');
+      }
+      return content.trim();
+    }, AI_PROVIDER_TIMEOUT_MS);
+  }
 
   // Health check endpoint
   app.get('/api/health', (req, res) => {
@@ -546,11 +759,9 @@ Translate the following duties or experience into MODE 1 Output format:
     }
 
     const ai = getGeminiClient();
-    if (!ai) {
-      return res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
-    }
-
-    const INTAKE_MODEL = process.env.GEMINI_INTAKE_MODEL || 'gemini-4-hydrogen';
+    const INTAKE_PRIMARY_MODEL = process.env.GEMINI_INTAKE_MODEL || 'gemini-4-hydrogen';
+    const INTAKE_FALLBACK_MODEL =
+      process.env.GEMINI_INTAKE_FALLBACK_MODEL || 'gemini-3.1-flash-lite';
     const transcript = sanitizedMessages
       .map((m) => `${m.sender === 'user' ? 'PERSON' : 'INTAKE'}: ${m.text}`)
       .join('\n\n');
@@ -583,93 +794,110 @@ CONVERSATION RULES:
    - "completedSteps": list of steps the person already completed, else [].
    - "needs": array of { need: "sleep"|"food"|"transport"|"work"|"paperwork"|"money"|"other", urgency: "urgent"|"soon"|"later", status: "open"|"in_progress"|"met", summary: string }.`;
 
-    try {
-      const response = await ai.models.generateContent({
-        model: INTAKE_MODEL,
-        contents: `Force plan now: ${Boolean(forcePlan)}\nUser turns so far: ${userTurns.length}\n\nCONVERSATION SO FAR:\n${transcript}`,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reflection: { type: Type.STRING },
-              nextQuestion: { type: Type.STRING },
-              readyForPlan: { type: Type.BOOLEAN },
-              extracted: {
-                type: Type.OBJECT,
-                properties: {
-                  displayName: { type: Type.STRING },
-                  rawExperience: { type: Type.STRING },
-                  targetRoleOrGoal: { type: Type.STRING },
-                  completedSteps: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                  needs: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        need: {
-                          type: Type.STRING,
-                          enum: ['sleep', 'food', 'transport', 'work', 'paperwork', 'money', 'other'],
-                        },
-                        urgency: {
-                          type: Type.STRING,
-                          enum: ['urgent', 'soon', 'later'],
-                        },
-                        status: {
-                          type: Type.STRING,
-                          enum: ['open', 'in_progress', 'met'],
-                        },
-                        summary: { type: Type.STRING },
-                      },
-                      required: ['need', 'urgency', 'status', 'summary'],
-                    },
-                  },
-                },
-                required: ['displayName', 'rawExperience', 'targetRoleOrGoal', 'completedSteps', 'needs'],
-              },
-              plan: {
-                type: Type.OBJECT,
-                properties: {
-                  summary: { type: Type.STRING },
-                  steps: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        title: { type: Type.STRING },
-                        detail: { type: Type.STRING },
-                        routeMode: {
-                          type: Type.STRING,
-                          enum: ['georgia_vault', 'translator', 'resume_builder', 'tracker', 'decision_tree'],
-                        },
-                        vaultCategory: { type: Type.STRING },
-                      },
-                      required: ['title', 'detail', 'routeMode', 'vaultCategory'],
-                    },
-                  },
-                },
-                required: ['summary', 'steps'],
-              },
-            },
-            required: ['reflection', 'nextQuestion', 'readyForPlan', 'extracted', 'plan'],
-          },
-        },
-      });
+    const userPrompt = `Force plan now: ${Boolean(forcePlan)}\nUser turns so far: ${userTurns.length}\n\nCONVERSATION SO FAR:\n${transcript}`;
 
-      const rawText = (response.text || '').trim();
-      if (!rawText) {
-        return res.status(502).json({ error: 'Intake assistant returned an empty response.' });
+    // Layer 1–3: Gemini primary -> quiet retry -> Gemini fallback model
+    if (ai) {
+      try {
+        const { text } = await callGeminiWithResilience({
+          ai,
+          primaryModel: INTAKE_PRIMARY_MODEL,
+          fallbackModel: INTAKE_FALLBACK_MODEL,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                reflection: { type: Type.STRING },
+                nextQuestion: { type: Type.STRING },
+                readyForPlan: { type: Type.BOOLEAN },
+                extracted: {
+                  type: Type.OBJECT,
+                  properties: {
+                    displayName: { type: Type.STRING },
+                    rawExperience: { type: Type.STRING },
+                    targetRoleOrGoal: { type: Type.STRING },
+                    completedSteps: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    needs: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          need: {
+                            type: Type.STRING,
+                            enum: ['sleep', 'food', 'transport', 'work', 'paperwork', 'money', 'other'],
+                          },
+                          urgency: {
+                            type: Type.STRING,
+                            enum: ['urgent', 'soon', 'later'],
+                          },
+                          status: {
+                            type: Type.STRING,
+                            enum: ['open', 'in_progress', 'met'],
+                          },
+                          summary: { type: Type.STRING },
+                        },
+                        required: ['need', 'urgency', 'status', 'summary'],
+                      },
+                    },
+                  },
+                  required: ['displayName', 'rawExperience', 'targetRoleOrGoal', 'completedSteps', 'needs'],
+                },
+                plan: {
+                  type: Type.OBJECT,
+                  properties: {
+                    summary: { type: Type.STRING },
+                    steps: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          title: { type: Type.STRING },
+                          detail: { type: Type.STRING },
+                          routeMode: {
+                            type: Type.STRING,
+                            enum: ['georgia_vault', 'translator', 'resume_builder', 'tracker', 'decision_tree'],
+                          },
+                          vaultCategory: { type: Type.STRING },
+                        },
+                        required: ['title', 'detail', 'routeMode', 'vaultCategory'],
+                      },
+                    },
+                  },
+                  required: ['summary', 'steps'],
+                },
+              },
+              required: ['reflection', 'nextQuestion', 'readyForPlan', 'extracted', 'plan'],
+            },
+          },
+        });
+        const parsed = normalizeIntakePayload(parseJsonObject(text));
+        return res.json(parsed);
+      } catch (geminiErr) {
+        console.warn('Gemini intake primary + retry + fallback unavailable, trying Groq:', geminiErr);
       }
-      const parsed = JSON.parse(rawText);
-      return res.json(parsed);
-    } catch (error) {
-      console.error('Gemini intake conversation error:', error);
-      return res.status(502).json({ error: 'Could not reach the intake service. Please try again.' });
     }
+
+    // Layer 4: Groq OpenAI-compatible provider fallback
+    if (process.env.GROQ_API_KEY) {
+      try {
+        const groqRaw = await callGroqIntake({ systemInstruction, userPrompt });
+        const parsed = normalizeIntakePayload(parseJsonObject(groqRaw));
+        return res.json(parsed);
+      } catch (groqErr) {
+        console.warn('Groq intake fallback failed:', groqErr);
+      }
+    }
+
+    return res.status(503).json({
+      error: 'AI providers are temporarily unavailable.',
+      providersUnavailable: true,
+    });
   });
 
   // -------------------------------------------------------------
