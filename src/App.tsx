@@ -121,42 +121,27 @@ export default function App() {
   const [trackerItems, setTrackerItems] = useState<TrackerItem[]>(() => {
     try {
       const saved = localStorage.getItem('rrr_tracker_items');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved) as TrackerItem[];
+        // Drop the old factory seeds if they are still sitting untouched
+        // in storage from before this fix; a seed the user actually
+        // edited or advanced no longer matches and is kept.
+        return parsed.filter(
+          (i) =>
+            !(
+              (i.id === 'track-seed-1' && i.company === 'Grady Health System') ||
+              (i.id === 'track-seed-2' && i.company === 'IBEW Local 613 (Atlanta Electrical JATC)')
+            ) || i.stage !== (i.id === 'track-seed-1' ? 'STAGE 1: RESEARCH & TARGETING' : 'STAGE 2: APPLICATION & OUTREACH')
+        );
+      }
     } catch {}
 
-    // Default seeded tracker items
-    return [
-      {
-        id: 'track-seed-1',
-        company: 'Grady Health System',
-        role: 'Facilities Logistics Specialist',
-        stage: 'STAGE 1: RESEARCH & TARGETING',
-        corridor: 'Atlanta Metro',
-        notes: 'Reviewed Fair-Chance hiring policy. Verified Ban-the-Box and institutional background clearance guidelines.',
-        nextImmediateAction: 'Submit tailored resume via Grady Health careers portal and connect with facilities recruiter.',
-        fairChancePolicyNotes: 'Verified Second-Chance & Fair-Chance health system. Evaluates case-by-case.',
-        wageTarget: '$20 – $24/hr + Benefits',
-        priority: 'high',
-        dateAdded: new Date().toISOString(),
-        dateUpdated: new Date().toISOString(),
-        status: 'active',
-      },
-      {
-        id: 'track-seed-2',
-        company: 'IBEW Local 613 (Atlanta Electrical JATC)',
-        role: 'Inside Wireman Apprentice',
-        stage: 'STAGE 2: APPLICATION & OUTREACH',
-        corridor: 'Atlanta Metro',
-        notes: 'Earn-while-you-learn union apprenticeship. Zero tuition debt track.',
-        nextImmediateAction: 'Request high school algebra transcripts and deliver intake packet in person to Local 613 JATC.',
-        fairChancePolicyNotes: 'Union apprenticeship with open interview scoring. Values mechanical aptitude.',
-        wageTarget: '$18.50/hr start -> $36+/hr Journeyman scale',
-        priority: 'high',
-        dateAdded: new Date().toISOString(),
-        dateUpdated: new Date().toISOString(),
-        status: 'active',
-      },
-    ];
+    // No seeded items (Case 001 fix, Dec 4, 2026): the old defaults put
+    // two invented employer targets — one of them a hospital system —
+    // on a brand-new user's board, and the tailored home then presented
+    // one as that user's "Needs attention now." A new board starts
+    // empty; everything on it must be the user's own work.
+    return [];
   });
 
   // 4. Decision History (Mode 4)
@@ -259,10 +244,11 @@ export default function App() {
               status: n.status,
               updatedAt: now,
             }));
-      const mergedAnswers =
-        existing.assessmentAnswers && existing.assessmentAnswers.length > 0
-          ? existing.assessmentAnswers
-          : mergedNeeds.map((n) => ({ need: n.need, answeredAt: now }));
+      // Assessment answers are only what the person actually tapped in
+      // the profile panel. Detected needs must never be written back as
+      // answers — that is what made "Work" look like a chosen priority
+      // in Case 001 (Dec 4, 2026).
+      const mergedAnswers = existing.assessmentAnswers || [];
 
       const updatedProfile: CloudProfile = {
         version: 1,
@@ -587,18 +573,60 @@ export default function App() {
   const activePackage = applicationPackages[0] || null;
 
   // State 2 tailored home (spec §4), built from state this App already
-  // owns: the urgent card is the highest-priority open tracker item;
-  // work in progress is anything started and resumable in one tap.
+  // owns. The urgent card leads with the person's own stated priority —
+  // the top open need from their intake/profile — and only falls back
+  // to a tracker item when no need is on record (Case 001 fix,
+  // Dec 4, 2026: Ivy stated housing came first and the card still
+  // pushed a job application, because it read the tracker and never
+  // looked at her stated needs).
+  const NEED_VAULT_CATEGORY: Record<string, string> = {
+    sleep: 'Housing & Support',
+    food: 'Food Assistance',
+    paperwork: 'Vital Records & DDS',
+    transport: 'Transit & Mobility',
+    money: 'Second Chance Banking',
+    work: 'Employment & Job Placement',
+    other: 'Legal Aid',
+  };
+  const NEED_LABEL: Record<string, string> = {
+    sleep: 'A place to sleep',
+    food: 'Food',
+    transport: 'Getting to places',
+    work: 'Work',
+    paperwork: 'Paperwork or ID',
+    money: 'Money or banking',
+    other: 'Something else',
+  };
+  const urgencyRank = (u: string) => (u === 'urgent' ? 0 : u === 'soon' ? 1 : 2);
+  const openNeeds = intakeState.extracted.needs
+    .filter((n) => n.status !== 'met')
+    // Basic needs outrank work when both are open: a job lead is not
+    // the next step for a person who said housing comes first.
+    .sort((a, b) => {
+      const aBasic = a.need === 'work' ? 1 : 0;
+      const bBasic = b.need === 'work' ? 1 : 0;
+      if (aBasic !== bBasic) return aBasic - bBasic;
+      return urgencyRank(a.urgency) - urgencyRank(b.urgency);
+    });
+  const topNeed = openNeeds[0] || null;
   const urgentTrackerItem =
     trackerItems.find((i) => i.status === 'active' && i.priority === 'high') ||
     trackerItems.find((i) => i.status === 'active') ||
     null;
   const tailoredHome = profileUnlocked
     ? {
-        urgentLabel: urgentTrackerItem
-          ? `${urgentTrackerItem.role} — ${urgentTrackerItem.company}. Next: ${urgentTrackerItem.nextImmediateAction}`
-          : null,
-        urgentAction: urgentTrackerItem ? () => handleSelectMode('tracker') : null,
+        urgentLabel: topNeed
+          ? `${topNeed.summary || NEED_LABEL[topNeed.need] || 'Your stated priority'} — this is the need marked ${
+              topNeed.urgency === 'urgent' ? 'urgent' : topNeed.urgency
+            } in your own answers. Georgia Resource Vault listings are one tap away.`
+          : urgentTrackerItem
+            ? `${urgentTrackerItem.role} — ${urgentTrackerItem.company}. Next: ${urgentTrackerItem.nextImmediateAction}`
+            : null,
+        urgentAction: topNeed
+          ? () => goToVault(NEED_VAULT_CATEGORY[topNeed.need] || 'All')
+          : urgentTrackerItem
+            ? () => handleSelectMode('tracker')
+            : null,
         inProgress: [
           ...(intakeState.plan || intakeState.messages.some((m) => m.sender === 'user')
             ? [{

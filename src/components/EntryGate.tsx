@@ -166,7 +166,8 @@ export const ToolHome: React.FC<ToolHomeProps> = (props) => {
 
           {/* Spec §4.1 — Needs attention now. Gold-edged, exactly as
               tall as what is in it; a quiet line when nothing is
-              urgent. Driven by the highest-priority open tracker item. */}
+              urgent. Driven by the person's own stated priority (top
+              open need), not by the tracker (Case 001 fix, Dec 4, 2026). */}
           {tailored.urgentLabel && tailored.urgentAction ? (
             <button
               type="button"

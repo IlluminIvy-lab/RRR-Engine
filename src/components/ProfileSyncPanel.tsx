@@ -181,19 +181,19 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
         status: n.status,
         updatedAt: now,
       }));
-      const intakeAnswers = intakeNeeds.map((n) => ({ need: n.need, answeredAt: now }));
       // A profile loaded from a file (or already edited in this panel)
       // carries its own needs and answers — those go into the new
       // profile as-is, ahead of anything derived from the intake alone.
       const starterNeeds =
         loaded.needs.length > 0 ? loaded.needs.map((n) => ({ ...n, updatedAt: n.updatedAt || now })) : intakeNeeds;
-      const starterAnswers =
-        loaded.needs.length > 0
-          ? starterNeeds.map((n) => {
-              const prior = loaded.answers.find((a) => a.need === n.need);
-              return { need: n.need, answeredAt: prior ? prior.answeredAt : now };
-            })
-          : intakeAnswers;
+      // Assessment answers record what the person actually tapped in
+      // answer to "What matters most right now?" — they are NEVER
+      // synthesized from detected needs (Case 001 fix, Dec 4, 2026:
+      // intake keyword detection had marked "Work" as Ivy's chosen
+      // priority when she never chose it).
+      const starterAnswers = loaded.answers.filter((a) =>
+        starterNeeds.some((n) => n.need === a.need)
+      );
       const starter: Partial<CloudProfile> = {
         version: 1,
         displayName: loaded.displayName || intake?.extracted?.displayName || '',
@@ -352,10 +352,11 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
               status: n.status,
               updatedAt: now,
             }));
-      const answers = mergedNeeds.map((n) => {
-        const prior = loaded.answers.find((a) => a.need === n.need);
-        return { need: n.need, answeredAt: prior ? prior.answeredAt : now };
-      });
+      // Only needs the person actually tapped are saved as answers;
+      // detected needs stay needs, they do not become answers on save.
+      const answers = loaded.answers.filter((a) =>
+        mergedNeeds.some((n) => n.need === a.need)
+      );
       const profile: CloudProfile = {
         version: 1,
         displayName: loaded.displayName.trim() || effectiveIntake?.extracted?.displayName || '',
@@ -429,10 +430,8 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
       updatedAt: now,
     }));
     const needs = loaded.needs.length > 0 ? loaded.needs : derivedNeeds;
-    const answers =
-      loaded.answers.length > 0
-        ? loaded.answers
-        : needs.map((n) => ({ need: n.need, answeredAt: now }));
+    // Answers are the person's own taps only — never derived from needs.
+    const answers = loaded.answers.filter((a) => needs.some((n) => n.need === a.need));
     return {
       displayName: loaded.displayName.trim() || effectiveIntake?.extracted?.displayName || '',
       assessmentAnswers: answers,
@@ -570,13 +569,22 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
   };
 
   const toggleNeed = (need: ProfileNeedKey) => {
+    // A tap here is the ONLY thing that records an assessment answer.
+    // Needs detected from the intake conversation are triage notes, not
+    // answers — presenting them as the person's chosen priority was the
+    // Case 001 "Work was pre-selected" defect (Dec 4, 2026): the field
+    // must start empty and show only what the person actually tapped.
     setLoaded((prev) => {
       const exists = prev.needs.find((n) => n.need === need);
+      const now = new Date().toISOString();
       return {
         ...prev,
         needs: exists
           ? prev.needs.filter((n) => n.need !== need)
-          : [...prev.needs, { need, urgency: 'soon' as NeedUrgency, status: 'open' as NeedStatus, updatedAt: new Date().toISOString() }],
+          : [...prev.needs, { need, urgency: 'soon' as NeedUrgency, status: 'open' as NeedStatus, updatedAt: now }],
+        answers: exists
+          ? prev.answers.filter((a) => a.need !== need)
+          : [...prev.answers.filter((a) => a.need !== need), { need, answeredAt: now }],
       };
     });
   };
@@ -929,7 +937,10 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
             <span className={labelCls}>What matters most right now?</span>
             <div className="flex flex-wrap gap-1.5">
               {NEED_OPTIONS.map((opt) => {
-                const selected = loaded.needs.some((n) => n.need === opt.key);
+                // Selected means the person tapped it (an assessment
+                // answer on record) — never merely that the need was
+                // detected in their intake words.
+                const selected = loaded.answers.some((a) => a.need === opt.key);
                 return (
                   <button
                     key={opt.key}
@@ -946,6 +957,12 @@ export const ProfileSyncPanel: React.FC<ProfileSyncPanelProps> = ({
                 );
               })}
             </div>
+            {loaded.needs.some((n) => !loaded.answers.some((a) => a.need === n.need)) && (
+              <p className="text-[11px] text-[#F4EDE1]/60 leading-relaxed mt-2">
+                Needs listed below were spotted from your intake answers. Nothing above is
+                selected until you tap it — tapping is what records your answer.
+              </p>
+            )}
             {loaded.needs.map((n) => {
               const opt = NEED_OPTIONS.find((o) => o.key === n.need);
               return (
