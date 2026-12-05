@@ -959,7 +959,8 @@ CONVERSATION RULES:
     const inbox = process.env.REVIEW_INBOX || '';
     const webhookUrl = process.env.REVIEW_WEBHOOK_URL || '';
     const smtpHost = process.env.REVIEW_SMTP_HOST || '';
-    if (!inbox || (!webhookUrl && !smtpHost)) {
+    const brevoKey = process.env.REVIEW_BREVO_API_KEY || '';
+    if (!inbox || (!webhookUrl && !smtpHost && !brevoKey)) {
       return res.status(503).json({
         error: 'Human review is not open yet.',
         reviewUnavailable: true,
@@ -1007,6 +1008,28 @@ CONVERSATION RULES:
           }),
         });
         if (!hookResp.ok) throw new Error(`Review webhook answered ${hookResp.status}`);
+      } else if (brevoKey) {
+        const brevoResp = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': brevoKey,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            sender: {
+              name: 'RealReentryRegister',
+              email: process.env.REVIEW_MAIL_FROM || 'realreentryregister@gmail.com',
+            },
+            to: [{ email: inbox }],
+            subject: 'RealReentryRegister \u2014 human review request',
+            textContent: bodyText,
+            ...(contactMethod === 'email' ? { replyTo: { email: contactStr } } : {}),
+          }),
+        });
+        if (!brevoResp.ok) {
+          throw new Error(`Review Brevo delivery answered ${brevoResp.status}`);
+        }
       } else {
         const nodemailer = (await import('nodemailer')).default;
         const port = Number(process.env.REVIEW_SMTP_PORT || 587);
