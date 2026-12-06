@@ -24,6 +24,37 @@ interface WebSpeechRecognition extends EventTarget {
   onend: ((this: WebSpeechRecognition, ev: Event) => any) | null;
 }
 
+/** Capitalize the first letter of a segment, leaving any leading
+ * punctuation or quotes in place. Case only — no words are changed. */
+function capitalizeFirst(text: string): string {
+  return text.replace(/^([^A-Za-z]*)([a-z])/, (_m, lead, ch) => lead + ch.toUpperCase());
+}
+
+/**
+ * Format one FINALIZED dictation segment as a sentence (Dec 6, 2026).
+ *
+ * The Web Speech API on iOS returns final results with no punctuation
+ * at all — Ivy's retest transcript came through as one long run-on.
+ * A final result is delivered at a pause boundary, so it is treated as
+ * one utterance: capitalize its first letter and close it with a
+ * period when it does not already end with terminal punctuation (a
+ * trailing comma/semicolon/colon at a pause boundary becomes the
+ * period). This is a deterministic approximation, not true
+ * auto-punctuation: it adds no words and changes no meaning, but it
+ * cannot know that a mid-thought pause was not a sentence end, and it
+ * cannot restore question marks the API never provided.
+ */
+export function formatDictationSegment(raw: string): string {
+  const text = raw.replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const capitalized = capitalizeFirst(text);
+  if (/[.!?…]["'”’)]?$/.test(capitalized)) return capitalized;
+  if (/[,;:]["'”’)]?$/.test(capitalized)) {
+    return capitalized.replace(/[,;:](["'”’)]?)$/, '.$1');
+  }
+  return `${capitalized}.`;
+}
+
 /**
  * Voice dictation that APPENDS, never replaces (Case 001 fix, Dec 4, 2026).
  *
@@ -48,6 +79,11 @@ interface WebSpeechRecognition extends EventTarget {
  * Consumers combine the emitted transcript with whatever was in the
  * field when dictation started (their base), so typed text is never
  * overwritten either.
+ *
+ * Dec 6, 2026 retest additions: finalized segments are formatted as
+ * sentences (the iOS speech engine supplies no punctuation), and the
+ * session stops immediately when the page is hidden or loses focus —
+ * auto-restart after a pause only ever fires while the page is visible.
  */
 export function useSpeechRecognition({
   onTranscriptChange,
@@ -71,6 +107,8 @@ export function useSpeechRecognition({
   const consumedFinalsRef = useRef(0);
   // Set on fatal errors (mic denied) so onend does not restart into a loop.
   const fatalErrorRef = useRef(false);
+  // Removes the page-hide / blur listeners registered at init.
+  const visibilityCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     onTranscriptChangeRef.current = onTranscriptChange;
@@ -105,7 +143,10 @@ export function useSpeechRecognition({
             const result = event.results[i];
             const transcript = result[0].transcript;
             if (result.isFinal) {
-              const piece = transcript.trim();
+              // Final results arrive at pause boundaries with no
+              // punctuation from the iOS speech engine; format each
+              // one as a sentence (see formatDictationSegment).
+              const piece = formatDictationSegment(transcript);
               if (piece) {
                 committedRef.current = committedRef.current
                   ? `${committedRef.current} ${piece}`
@@ -117,7 +158,18 @@ export function useSpeechRecognition({
             }
           }
 
-          const combined = [committedRef.current, interim.trim()]
+          let interimText = interim.trim();
+          if (interimText) {
+            // Committed segments always end with terminal punctuation,
+            // so interim speech is always the start of a new sentence:
+            // capitalize its first letter, but never punctuate text
+            // that is not final yet.
+            const atSentenceStart =
+              !committedRef.current || /[.!?…]["'”’)]?$/.test(committedRef.current);
+            if (atSentenceStart) interimText = capitalizeFirst(interimText);
+          }
+
+          const combined = [committedRef.current, interimText]
             .filter(Boolean)
             .join(' ');
           if (combined && onTranscriptChangeRef.current) {
@@ -142,10 +194,22 @@ export function useSpeechRecognition({
         };
 
         recognition.onend = () => {
+          // Never restart into a hidden page. If the user has left the
+          // app, dictation is over even if this end event arrives late
+          // (the lifecycle stop below normally aborts first; this is
+          // the belt-and-braces guard so auto-restart can never
+          // silently resume the microphone in the background).
+          if (
+            shouldListenRef.current &&
+            typeof document !== 'undefined' &&
+            document.visibilityState !== 'visible'
+          ) {
+            shouldListenRef.current = false;
+          }
           if (shouldListenRef.current && !fatalErrorRef.current) {
             // The browser stopped on a pause; the user never asked to
-            // stop. Restart so dictation continues, keeping the
-            // committed transcript.
+            // stop and the page is still visible. Restart so dictation
+            // continues, keeping the committed transcript.
             try {
               recognition.start();
               return;
@@ -155,6 +219,41 @@ export function useSpeechRecognition({
         };
 
         recognitionRef.current = recognition;
+
+        // PRIVACY (Dec 6, 2026 retest, P0): recognition must stop the
+        // moment the user leaves the app. Ivy finished dictating,
+        // switched to another app, and the iOS microphone indicator
+        // stayed orange — the session kept the mic open until she came
+        // back and tapped Stop. On page hide, app switch, or window
+        // blur: end the session immediately with abort() (not stop(),
+        // which lets the current utterance finish), mark the user as
+        // no longer intending to dictate so onend cannot restart it,
+        // and show the stopped state. Finalized text already emitted
+        // to the field is untouched; only un-finalized interim speech
+        // in flight at the moment of leaving is dropped.
+        const stopBecauseUserLeft = () => {
+          if (!shouldListenRef.current) return;
+          shouldListenRef.current = false;
+          try {
+            recognition.abort();
+          } catch {
+            try {
+              recognition.stop();
+            } catch {}
+          }
+          setIsListening(false);
+        };
+        const handleVisibilityChange = () => {
+          if (document.visibilityState === 'hidden') stopBecauseUserLeft();
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('pagehide', stopBecauseUserLeft);
+        window.addEventListener('blur', stopBecauseUserLeft);
+        visibilityCleanupRef.current = () => {
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+          window.removeEventListener('pagehide', stopBecauseUserLeft);
+          window.removeEventListener('blur', stopBecauseUserLeft);
+        };
       } catch (e) {
         console.warn('Speech recognition init error:', e);
         setIsSupported(false);
@@ -165,10 +264,18 @@ export function useSpeechRecognition({
 
     return () => {
       shouldListenRef.current = false;
+      if (visibilityCleanupRef.current) {
+        visibilityCleanupRef.current();
+        visibilityCleanupRef.current = null;
+      }
       if (recognitionRef.current) {
         try {
-          recognitionRef.current.stop();
-        } catch {}
+          recognitionRef.current.abort();
+        } catch {
+          try {
+            recognitionRef.current.stop();
+          } catch {}
+        }
       }
     };
   }, [lang]);
