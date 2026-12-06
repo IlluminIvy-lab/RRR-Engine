@@ -82,8 +82,13 @@ export function formatDictationSegment(raw: string): string {
  *
  * Dec 6, 2026 retest additions: finalized segments are formatted as
  * sentences (the iOS speech engine supplies no punctuation), and the
- * session stops immediately when the page is hidden or loses focus —
- * auto-restart after a pause only ever fires while the page is visible.
+ * session stops immediately when the page is hidden or loses focus.
+ * That stop — like the user's own Stop tap — is TERMINAL (9:47 AM
+ * report: a stopped session resurrected itself when Ivy returned to
+ * the app). Stops are latched by a session-generation counter (see
+ * sessionGenRef below); auto-restart after a pause may only continue
+ * a live, never-stopped session on a visible page, and dictation can
+ * only begin again from a fresh explicit tap on Speak.
  */
 export function useSpeechRecognition({
   onTranscriptChange,
@@ -109,6 +114,23 @@ export function useSpeechRecognition({
   const fatalErrorRef = useRef(false);
   // Removes the page-hide / blur listeners registered at init.
   const visibilityCleanupRef = useRef<(() => void) | null>(null);
+  // Terminal-stop latch (Dec 6, 2026, 9:47 AM report): every start AND
+  // every stop of any kind — user's Stop tap, page hide, blur, fatal
+  // error, unmount — advances the session generation. liveGenRef holds
+  // the generation of the one live session (0 = none). Auto-restart in
+  // onend may only fire while liveGenRef still equals the current
+  // generation, so once any stop lands, no queued or late end event,
+  // visibility return, or focus return can ever resurrect that session.
+  // Only a fresh explicit startListening (a new tap on Speak) begins a
+  // new generation.
+  const sessionGenRef = useRef(0);
+  const liveGenRef = useRef(0);
+  // Ref mirror of isListening so toggleListening never branches on a
+  // stale React state value (a Stop tap must never become a Start).
+  const isListeningRef = useRef(false);
+  // The terminate function built at init (it closes over the
+  // recognition instance); stopListening outside the effect calls it.
+  const terminateRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     onTranscriptChangeRef.current = onTranscriptChange;
@@ -128,11 +150,34 @@ export function useSpeechRecognition({
         recognition.interimResults = true;
         recognition.lang = lang;
 
+        // TERMINAL STOP. Ends the live session completely and latches
+        // it shut: generation advances, live generation is cleared,
+        // auto-restart intent is removed, and the microphone is
+        // released with abort() (immediate; stop() would let the
+        // current utterance finish). Nothing except a fresh explicit
+        // startListening can begin dictation again after this runs.
+        const terminateSession = () => {
+          sessionGenRef.current++;
+          liveGenRef.current = 0;
+          shouldListenRef.current = false;
+          isListeningRef.current = false;
+          try {
+            recognition.abort();
+          } catch {
+            try {
+              recognition.stop();
+            } catch {}
+          }
+          setIsListening(false);
+        };
+        terminateRef.current = terminateSession;
+
         recognition.onstart = () => {
           // A fresh recognition instance starts with an empty result
           // list; committed finals from earlier instances in this same
           // dictation session stay in committedRef.
           consumedFinalsRef.current = 0;
+          isListeningRef.current = true;
           setIsListening(true);
           setErrorMessage(null);
         };
@@ -181,9 +226,8 @@ export function useSpeechRecognition({
           console.warn('Speech recognition event error:', event.error);
           if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
             fatalErrorRef.current = true;
-            shouldListenRef.current = false;
             setErrorMessage('Microphone access was denied. Please allow microphone permission in your browser.');
-            setIsListening(false);
+            terminateSession();
           } else if (event.error === 'no-speech' || event.error === 'aborted') {
             // Benign: a pause long enough for the engine to time out.
             // onend will restart recognition while the user still wants
@@ -194,27 +238,35 @@ export function useSpeechRecognition({
         };
 
         recognition.onend = () => {
-          // Never restart into a hidden page. If the user has left the
-          // app, dictation is over even if this end event arrives late
-          // (the lifecycle stop below normally aborts first; this is
-          // the belt-and-braces guard so auto-restart can never
-          // silently resume the microphone in the background).
-          if (
+          // Auto-restart has exactly one legal case left: the browser
+          // ended recognition on a pause, the SAME session generation
+          // is still live (no stop of any kind has landed — a user
+          // Stop, a hide, a blur, or an error all advance the
+          // generation and clear the live generation), no fatal error
+          // occurred, and the page is visible right now. Anything else
+          // is terminal: if the page is hidden, latch the session shut
+          // so a later return to the app cannot resurrect it.
+          const sessionStillLive =
             shouldListenRef.current &&
-            typeof document !== 'undefined' &&
-            document.visibilityState !== 'visible'
-          ) {
-            shouldListenRef.current = false;
+            liveGenRef.current !== 0 &&
+            liveGenRef.current === sessionGenRef.current &&
+            !fatalErrorRef.current;
+          const pageVisible =
+            typeof document === 'undefined' || document.visibilityState === 'visible';
+          if (sessionStillLive && !pageVisible) {
+            terminateSession();
+            return;
           }
-          if (shouldListenRef.current && !fatalErrorRef.current) {
+          if (sessionStillLive && pageVisible) {
             // The browser stopped on a pause; the user never asked to
-            // stop and the page is still visible. Restart so dictation
-            // continues, keeping the committed transcript.
+            // stop and never left. Restart so dictation continues,
+            // keeping the committed transcript.
             try {
               recognition.start();
               return;
             } catch {}
           }
+          isListeningRef.current = false;
           setIsListening(false);
         };
 
@@ -232,16 +284,11 @@ export function useSpeechRecognition({
         // to the field is untouched; only un-finalized interim speech
         // in flight at the moment of leaving is dropped.
         const stopBecauseUserLeft = () => {
-          if (!shouldListenRef.current) return;
-          shouldListenRef.current = false;
-          try {
-            recognition.abort();
-          } catch {
-            try {
-              recognition.stop();
-            } catch {}
-          }
-          setIsListening(false);
+          // Only a live session needs terminating; terminateSession is
+          // the terminal latch described above, so returning to the
+          // app afterwards shows a stopped field and a cold mic.
+          if (liveGenRef.current === 0 && !shouldListenRef.current) return;
+          terminateSession();
         };
         const handleVisibilityChange = () => {
           if (document.visibilityState === 'hidden') stopBecauseUserLeft();
@@ -263,7 +310,13 @@ export function useSpeechRecognition({
     }
 
     return () => {
+      // Unmount is also a terminal stop: latch the generation shut
+      // before releasing the microphone.
+      sessionGenRef.current++;
+      liveGenRef.current = 0;
       shouldListenRef.current = false;
+      isListeningRef.current = false;
+      terminateRef.current = null;
       if (visibilityCleanupRef.current) {
         visibilityCleanupRef.current();
         visibilityCleanupRef.current = null;
@@ -285,19 +338,32 @@ export function useSpeechRecognition({
       setErrorMessage('Speech recognition is not supported in this browser.');
       return;
     }
+    // One live session at a time: a second start while a session is
+    // live (double-tap, stale UI) is a no-op, never a restart.
+    if (liveGenRef.current !== 0) return;
     setErrorMessage(null);
     fatalErrorRef.current = false;
     // A new dictation session starts with an empty transcript; the
     // consumer prepends whatever is already in the field.
     committedRef.current = '';
     consumedFinalsRef.current = 0;
+    // Begin a new session generation. Any stop after this point
+    // advances the generation past this value and latches it shut.
+    const gen = ++sessionGenRef.current;
+    liveGenRef.current = gen;
     shouldListenRef.current = true;
     try {
       recognitionRef.current.start();
+      isListeningRef.current = true;
       setIsListening(true);
     } catch (err: any) {
-      // If already started, ignore or restart
-      if (err.name !== 'InvalidStateError') {
+      if (err.name === 'InvalidStateError') {
+        // The engine says a session is already running; adopt it as
+        // this generation's session rather than fighting it.
+        isListeningRef.current = true;
+        setIsListening(true);
+      } else {
+        liveGenRef.current = 0;
         shouldListenRef.current = false;
         setErrorMessage('Could not start voice recognition. Please try again.');
       }
@@ -305,22 +371,38 @@ export function useSpeechRecognition({
   }, []);
 
   const stopListening = useCallback(() => {
+    // The user's Stop is terminal (see terminateSession): after this,
+    // dictation can only begin again from a fresh tap on Speak.
+    if (terminateRef.current) {
+      terminateRef.current();
+      return;
+    }
+    sessionGenRef.current++;
+    liveGenRef.current = 0;
     shouldListenRef.current = false;
+    isListeningRef.current = false;
     if (recognitionRef.current) {
       try {
-        recognitionRef.current.stop();
-      } catch {}
+        recognitionRef.current.abort();
+      } catch {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+      }
     }
     setIsListening(false);
   }, []);
 
   const toggleListening = useCallback(() => {
-    if (isListening) {
+    // Branch on the ref mirror, never on React state: if a session is
+    // live this tap is a Stop, full stop — a stale state value must
+    // never turn a Stop tap into a Start.
+    if (isListeningRef.current || liveGenRef.current !== 0) {
       stopListening();
     } else {
       startListening();
     }
-  }, [isListening, startListening, stopListening]);
+  }, [startListening, stopListening]);
 
   return {
     isListening,
