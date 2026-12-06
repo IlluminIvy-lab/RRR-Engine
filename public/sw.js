@@ -1,7 +1,8 @@
-// v5 (Dec 4, 2026, Case 001 fix pass): forces every installed client off
-// the v4 caches so the safe-area, dictation, and boot-splash builds are
-// what actually loads after this deploy.
-const CACHE_NAME = 'rrr-engine-cache-v5';
+// v6 (Dec 6, 2026, dictation retest fix pass): forces every installed
+// client off the v5 caches so the terminal-stop, punctuation, and
+// auto-scroll dictation builds are what actually loads after this
+// deploy. (v5, Dec 4, 2026: safe-area, dictation-append, boot splash.)
+const CACHE_NAME = 'rrr-engine-cache-v6';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
