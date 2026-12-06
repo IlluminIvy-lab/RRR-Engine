@@ -96,6 +96,7 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
   // as IntakeConversation and PromptTextarea. Appending each emitted
   // chunk instead would duplicate interim text and drop earlier speech.
   const baseAnswerRef = React.useRef('');
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const {
     isListening,
     isSupported: isSpeechSupported,
@@ -112,6 +113,16 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
       });
     },
   });
+
+  // While dictating, keep the newest words in view (Dec 6, 2026
+  // retest): scroll the field to the bottom as results arrive so the
+  // latest dictated text and the caret stay visible.
+  React.useEffect(() => {
+    const textarea = textareaRef.current;
+    if (textarea && isListening) {
+      textarea.scrollTop = textarea.scrollHeight;
+    }
+  }, [currentAnswer, isListening]);
 
   const handleToggleListening = () => {
     if (!isListening) {
@@ -246,6 +257,7 @@ export const ConversationalIntakeCoach: React.FC<ConversationalIntakeCoachProps>
           <div className="relative">
             <textarea
               id={`coach-step-input-${currentStepIndex}`}
+              ref={textareaRef}
               rows={3}
               value={currentAnswer}
               onChange={(e) => handleTextChange(e.target.value)}

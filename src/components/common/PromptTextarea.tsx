@@ -104,6 +104,17 @@ export const PromptTextarea: React.FC<PromptTextareaProps> = ({
     },
   });
 
+  // While dictating, keep the newest words in view (Dec 6, 2026
+  // retest): once the transcript outgrows the capped field, scroll to
+  // the bottom so the latest text and the caret stay visible instead
+  // of falling out of sight.
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (textarea && isListening) {
+      textarea.scrollTop = textarea.scrollHeight;
+    }
+  }, [value, isListening]);
+
   const handleMicClick = () => {
     if (!isListening) {
       baseValueRef.current = value;

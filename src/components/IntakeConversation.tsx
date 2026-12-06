@@ -318,6 +318,16 @@ export const IntakeConversation: React.FC<IntakeConversationProps> = ({
     },
   });
 
+  // While dictating, keep the newest words in view (Dec 6, 2026
+  // retest): scroll the field to the bottom as results arrive so the
+  // latest dictated text and the caret stay visible.
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (textarea && isListening) {
+      textarea.scrollTop = textarea.scrollHeight;
+    }
+  }, [draft, isListening]);
+
   const handleMicTap = () => {
     setMicHint(null);
     if (!isSpeechSupported) {
